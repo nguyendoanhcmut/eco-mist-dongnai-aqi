@@ -1,0 +1,103 @@
+.map-wrap {
+  position: relative;
+  height: calc(100vh - 60px);
+  width: 100%;
+  overflow: hidden;
+  background: #0f172a;
+}
+
+.map-container {
+  position: absolute;
+  inset: 0;
+  height: calc(100vh - 60px);
+  width: 100%;
+}
+
+.map-vignette {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 48% 42%, transparent 0 42%, rgba(15, 23, 42, 0.24) 76%, rgba(2, 6, 23, 0.72) 100%),
+    linear-gradient(180deg, rgba(15, 23, 42, 0.18), transparent 22%, rgba(15, 23, 42, 0.42));
+  z-index: 1;
+}
+
+.scanline {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  opacity: 0.08;
+  background-image: linear-gradient(rgba(226, 232, 240, 0.22) 1px, transparent 1px);
+  background-size: 100% 5px;
+  mix-blend-mode: screen;
+}
+
+.legend-card {
+  position: absolute;
+  right: 22px;
+  bottom: 22px;
+  z-index: 4;
+  width: min(280px, calc(100vw - 44px));
+  padding: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 20px;
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.legend-title {
+  margin-bottom: 12px;
+  color: #f8fafc;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  color: #e2e8f0;
+  font-size: 0.9rem;
+}
+
+.legend-item small {
+  margin-left: auto;
+  color: #94a3b8;
+  font-size: 0.75rem;
+}
+
+.legend-divider {
+  height: 1px;
+  margin: 10px 0;
+  background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.45), transparent);
+}
+
+.legend-item.mist {
+  color: #bae6fd;
+  font-weight: 700;
+}
+
+.dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  box-shadow: 0 0 18px currentColor;
+}
+
+.dot.red { color: #ef4444; background: #ef4444; }
+.dot.yellow { color: #f59e0b; background: #f59e0b; }
+.dot.green { color: #22c55e; background: #22c55e; }
+
+.maplibregl-ctrl-group {
+  border: 1px solid rgba(148, 163, 184, 0.22) !important;
+  background: rgba(15, 23, 42, 0.8) !important;
+  backdrop-filter: blur(12px);
+}
+
+.maplibregl-ctrl button span { filter: invert(1); }
