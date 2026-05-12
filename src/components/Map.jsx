@@ -623,7 +623,7 @@ function Map({
 
   return (
     <section className="map-wrap">
-      <div ref={containerRef} className="map-container" aria-label="Bản đồ Map Mát ở Sài Gòn" />
+      <div ref={containerRef} className="map-container" aria-label="Bản đồ Sài Gòn" />
       <div className="map-vignette" />
       <div className="scanline" />
       {selectedStation && popupPosition && (

@@ -37,7 +37,7 @@ function normalizeRouteData(routes = []) {
     properties: {
       id: route.id || ROUTE_LAYER_ID,
       source: route.source || 'unknown',
-      label: route.label || 'Tuyến Map Mát',
+      label: route.label || 'Tuyến đã chọn',
     },
   };
 }

@@ -11,7 +11,7 @@ function estimateTokensForMessages(messages = []) {
 
 export function useHermes(context, onToolAction, personaMode = 'chill') {
   const [messages, setMessages] = useState([
-    { role: 'assistant', content: 'Chào bạn, Map Mát đây. Muốn đi ăn, cà phê, dạo phố hay tìm đường quanh Sài Gòn thì nhắn tôi một câu.', isInitialGreeting: true }
+    { role: 'assistant', content: 'Chào bạn, Agent đây. Muốn đi ăn, cà phê, dạo phố hay tìm đường quanh Sài Gòn thì nhắn tôi một câu.', isInitialGreeting: true }
   ]);
   const [isLoading, setIsLoading] = useState(false);
   const tokenEstimate = useMemo(() => estimateTokensForMessages(messages), [messages]);
@@ -24,7 +24,7 @@ export function useHermes(context, onToolAction, personaMode = 'chill') {
     const recentMessages = candidateMessages.slice(-KEEP_VERBATIM);
     const summary = await compactHermesHistory(oldMessages);
     return [
-      { role: 'system', content: `Tóm tắt phần trò chuyện cũ: ${summary}\nGiữ giọng ${personaMode === 'matday' ? 'mặt dày cà khịa thân thiện' : 'chill ấm áp'} của Map Mát.` },
+      { role: 'system', content: `Tóm tắt phần trò chuyện cũ: ${summary}\nGiữ giọng ${personaMode === 'matday' ? 'mặt dày cà khịa thân thiện' : 'chill ấm áp'} hiện tại.` },
       ...recentMessages
     ];
   }

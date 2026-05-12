@@ -1,6 +1,6 @@
 .map-wrap {
   position: relative;
-  height: calc(100vh - 60px);
+  height: calc(100vh - var(--top-chrome-height));
   width: 100%;
   overflow: hidden;
   background: #0f172a;
@@ -9,7 +9,7 @@
 .map-container {
   position: absolute;
   inset: 0;
-  height: calc(100vh - 60px);
+  height: calc(100vh - var(--top-chrome-height));
   width: 100%;
 }
 

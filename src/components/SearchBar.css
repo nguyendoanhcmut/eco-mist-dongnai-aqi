@@ -1,9 +1,9 @@
 .search-bar {
   position: fixed;
-  top: 62px;
+  top: 8px;
   left: 50%;
-  z-index: 9;
-  width: min(480px, calc(100vw - 400px));
+  z-index: 12;
+  width: min(520px, calc(100vw - 32px));
   transform: translateX(-50%);
   color: #e2e8f0;
 }
@@ -104,7 +104,7 @@
 
 @media (max-width: 760px) {
   .search-bar {
-    top: 62px;
+    top: 8px;
     width: calc(100vw - 20px);
   }
 }

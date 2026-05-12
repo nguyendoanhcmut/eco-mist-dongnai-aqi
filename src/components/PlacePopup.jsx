@@ -27,7 +27,7 @@ function PlacePopup({ place, position, onClose, onRoute }) {
         </div>
       )}
       <div className="popup-rule" />
-      <p className="place-popup-description">{place.description_vi || 'Địa điểm Map Mát đã chọn.'}</p>
+      <p className="place-popup-description">{place.description_vi || 'Địa điểm đã chọn.'}</p>
       <button className="place-route-button" type="button" onClick={() => onRoute?.(place)}>
         Đi tới
       </button>

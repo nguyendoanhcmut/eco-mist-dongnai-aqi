@@ -8,7 +8,7 @@ function getAqiBand(aqi) {
   return 'green'
 }
 
-function Dashboard({ stations, mapTheme, setMapTheme }) {
+function Dashboard({ stations, weather, mapTheme, setMapTheme }) {
   const [now, setNow] = useState(() => new Date())
 
   useEffect(() => {
@@ -22,15 +22,31 @@ function Dashboard({ stations, mapTheme, setMapTheme }) {
     return Math.round(total / stations.length)
   }, [stations])
 
+  const currentTemp = useMemo(() => {
+    if (Number.isFinite(Number(weather?.temp))) return Math.round(Number(weather.temp))
+
+    const stationTemps = stations
+      .map((station) => Number(station.temp))
+      .filter((temp) => Number.isFinite(temp))
+    if (!stationTemps.length) return null
+    const total = stationTemps.reduce((sum, temp) => sum + temp, 0)
+    return Math.round(total / stationTemps.length)
+  }, [stations, weather])
+
   const aqiBand = getAqiBand(avgAqi)
 
   return (
-    <header className="dashboard">
-      <div className="brand-block">
-        <h1>Map Mát</h1>
-      </div>
-      <div className="dashboard-right">
+    <header className="dashboard" aria-label="Trạng thái trên cùng">
+      <div className="dashboard-status-strip" aria-label="AQI, thời gian và nhiệt độ">
         <span className={`aqi-badge ${aqiBand}`}>AQI {avgAqi}</span>
+        <span className="temperature-chip">
+          {currentTemp === null ? 'Nhiệt độ --' : `${currentTemp}°C`}
+        </span>
+        <time className="clock">
+          {now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+        </time>
+      </div>
+      <div className="dashboard-actions">
         <button
           type="button"
           className="theme-toggle"
@@ -39,9 +55,6 @@ function Dashboard({ stations, mapTheme, setMapTheme }) {
         >
           {mapTheme === 'dark' ? 'Light' : 'Dark'}
         </button>
-        <time className="clock">
-          {now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-        </time>
       </div>
     </header>
   )

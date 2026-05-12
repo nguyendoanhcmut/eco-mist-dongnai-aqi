@@ -125,11 +125,10 @@ function AgentChat({ appContext, toolCallbacks }) {
   }
 
   return (
-    <aside className={`agent-chat ${personaMode === 'matday' ? 'matday-mode' : 'chill-mode'}`} aria-label="Chat tác nhân Map Mát">
+    <aside className={`agent-chat ${personaMode === 'matday' ? 'matday-mode' : 'chill-mode'}`} aria-label="Agent">
       <header className="agent-chat-header">
         <div className="agent-title">
-          <strong>Map Mát Agent</strong>
-          <span>Đi đâu cho mát?</span>
+          <strong>Agent</strong>
         </div>
         <div className="persona-toggle" role="group" aria-label="Chọn giọng chat">
           <button
@@ -181,7 +180,7 @@ function AgentChat({ appContext, toolCallbacks }) {
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={handleKeyDown}
           rows="2"
-          aria-label="Nhắn cho Map Mát"
+          aria-label="Nhắn cho Agent"
           placeholder="Hôm nay đi đâu cho đỡ bị nướng?"
         />
         <button className="send-btn" disabled={isLoading} type="submit">

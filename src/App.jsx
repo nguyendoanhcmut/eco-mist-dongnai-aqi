@@ -210,7 +210,7 @@ function App() {
     }
 
     if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
-      const manualPlace = { id: `agent-${lat}-${lng}`, name: placeName || 'Điểm Map Mát chọn', type: 'restaurant', lat, lng, description_vi: 'Điểm được chọn từ cuộc trò chuyện.' }
+      const manualPlace = { id: `agent-${lat}-${lng}`, name: placeName || 'Điểm đã chọn', type: 'restaurant', lat, lng, description_vi: 'Điểm được chọn từ cuộc trò chuyện.' }
       setSelectedPlace(manualPlace)
       setFlyToLocation({ lat: manualPlace.lat, lng: manualPlace.lng, zoom: 15, id: manualPlace.id })
       const nextRoutes = await drawRoutes(manualPlace, preference || 'fastest')
@@ -287,8 +287,10 @@ function App() {
 
   return (
     <div className="app-shell">
+      <SearchBar onSelectLocation={handleSearchSelect} />
       <Dashboard
         stations={mergedStations}
+        weather={weather}
         mapTheme={mapTheme}
         setMapTheme={setMapTheme}
       />
@@ -296,7 +298,6 @@ function App() {
         <div className="realtime-loading" role="status">⏳ Đang tải dữ liệu realtime...</div>
       )}
       <main className="map-stage">
-        <SearchBar onSelectLocation={handleSearchSelect} />
         <Map
           key={mapTheme}
           stations={mergedStations}

@@ -1,40 +1,38 @@
 .dashboard {
   position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
+  top: 64px;
+  left: 50%;
   z-index: 10;
-  display: grid;
-  grid-template-columns: minmax(160px, 1fr) auto;
+  display: flex;
   align-items: center;
-  gap: 18px;
-  height: 58px;
-  padding: 0 22px;
+  justify-content: center;
+  gap: 12px;
+  width: min(620px, calc(100vw - 28px));
+  min-height: 40px;
+  padding: 6px 12px;
+  transform: translateX(-50%);
   border-bottom: 1px solid rgba(148, 163, 184, 0.16);
-  background: rgba(15, 23, 42, 0.88);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
   backdrop-filter: blur(16px);
   box-shadow: 0 14px 42px rgba(2, 6, 23, 0.28);
 }
 
-.brand-block {
-  min-width: 0;
-}
-
-.brand-block h1 {
-  margin: 0;
-  color: #f8fafc;
-  font-size: clamp(1rem, 2vw, 1.18rem);
-  line-height: 1;
-  font-weight: 780;
-  letter-spacing: -0.03em;
-}
-
-.dashboard-right {
+.dashboard-status-strip,
+.dashboard-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
+}
+
+.dashboard-status-strip {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.dashboard-actions {
+  flex: 0 0 auto;
 }
 
 .aqi-badge {
@@ -74,6 +72,20 @@
   background: rgba(220, 38, 38, 0.16);
 }
 
+.temperature-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 999px;
+  color: #bae6fd;
+  background: rgba(14, 116, 144, 0.16);
+  font-size: 0.78rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
 .theme-toggle {
   min-height: 28px;
   padding: 0;
@@ -102,13 +114,16 @@
 
 @media (max-width: 640px) {
   .dashboard {
-    height: 60px;
-    padding: 0 14px;
-    gap: 12px;
+    top: 62px;
+    flex-wrap: wrap;
+    width: calc(100vw - 20px);
+    min-height: 48px;
+    padding: 7px 10px;
+    gap: 8px;
   }
 
-  .dashboard-right {
-    gap: 9px;
+  .dashboard-status-strip {
+    gap: 7px;
   }
 
   .clock {
