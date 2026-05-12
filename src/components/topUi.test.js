@@ -13,8 +13,12 @@ function read(relativePath) {
 
 function cssNumber(source, selector, property) {
   const block = source.match(new RegExp(`${selector.replaceAll('.', '\\.')}\\s*\\{([^}]+)\\}`))?.[1] || '';
-  const value = block.match(new RegExp(`${property}:\\s*([0-9.]+)px`))?.[1];
+  const value = block.match(new RegExp(`${property}:\\s*([0-9.]+)(?:px)?`))?.[1];
   return Number(value);
+}
+
+function cssBlock(source, selector) {
+  return source.match(new RegExp(`${selector.replaceAll('.', '\\.')}\\s*\\{([^}]+)\\}`))?.[1] || '';
 }
 
 test('top search is the highest app chrome control above the status strip', () => {
@@ -58,4 +62,19 @@ test('visible app chrome uses undecided generic naming only', () => {
   assert.match(agentSource, /<strong>Agent<\/strong>/);
   assert.doesNotMatch(agentSource, /Map Mát Agent|aria-label="Chat tác nhân/);
   assert.match(agentSource, /aria-label="Agent"/);
+});
+
+test('dashboard hit area does not intercept popup close controls', () => {
+  const dashboardCss = read('components/Dashboard.css');
+  const popupCss = read('components/Popup.css');
+  const mapSource = read('components/Map.jsx');
+
+  assert.match(cssBlock(dashboardCss, '.dashboard'), /pointer-events:\s*none/);
+  assert.match(dashboardCss, /\.dashboard-actions\s*\{[^}]*pointer-events:\s*auto/s);
+  assert.match(dashboardCss, /\.dashboard-status-strip\s*\{[^}]*pointer-events:\s*none/s);
+  assert.ok(
+    cssNumber(popupCss, '.custom-popup', 'z-index') > cssNumber(dashboardCss, '.dashboard', 'z-index'),
+  );
+  assert.match(mapSource, /STATION_POPUP_MIN_ANCHOR_Y\s*=\s*384/);
+  assert.match(mapSource, /setPopupPosition\(clampStationPopupPosition\(point\)\)/);
 });

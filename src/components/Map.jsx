@@ -130,12 +130,19 @@ function publishRouteDebugHandle(mapRef, routesRef) {
   }
 }
 
-function clampPopupPosition(point) {
+const POPUP_MIN_ANCHOR_Y = 176
+const STATION_POPUP_MIN_ANCHOR_Y = 384
+
+function clampPopupPosition(point, minAnchorY = POPUP_MIN_ANCHOR_Y) {
   if (typeof window === 'undefined') return point
   return {
     x: Math.min(Math.max(point.x, 174), window.innerWidth - 174),
-    y: Math.min(Math.max(point.y, 176), window.innerHeight - 28),
+    y: Math.min(Math.max(point.y, minAnchorY), window.innerHeight - 28),
   }
+}
+
+function clampStationPopupPosition(point) {
+  return clampPopupPosition(point, STATION_POPUP_MIN_ANCHOR_Y)
 }
 
 function Map({
@@ -440,7 +447,7 @@ function Map({
         const point = map.project([station.lng, station.lat])
         onClosePlacePopupRef.current?.()
         onSelectStationRef.current(id)
-        setPopupPosition(clampPopupPosition(point))
+        setPopupPosition(clampStationPopupPosition(point))
       })
 
       map.on('contextmenu', (event) => {
@@ -593,7 +600,7 @@ function Map({
 
     const updatePopupPosition = () => {
       const point = map.project([selectedStation.lng, selectedStation.lat])
-      setPopupPosition(clampPopupPosition(point))
+      setPopupPosition(clampStationPopupPosition(point))
     }
 
     updatePopupPosition()
@@ -618,7 +625,7 @@ function Map({
     if (!map || !station) return
 
     const point = map.project([station.lng, station.lat])
-    setPopupPosition(clampPopupPosition(point))
+    setPopupPosition(clampStationPopupPosition(point))
   }, [selectedStationId, stations])
 
   return (

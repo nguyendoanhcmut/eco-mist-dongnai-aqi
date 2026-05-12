@@ -3,6 +3,7 @@
   top: 64px;
   left: 50%;
   z-index: 10;
+  pointer-events: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -33,6 +34,11 @@
 
 .dashboard-actions {
   flex: 0 0 auto;
+  pointer-events: auto;
+}
+
+.dashboard-status-strip {
+  pointer-events: none;
 }
 
 .aqi-badge {
