@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executeToolCall, sendHermesMessage } from './hermesAgent.js';
+import { AGENT_TOOLS, executeToolCall, sendHermesMessage } from './hermesAgent.js';
 
 const DESTINATION_A = {
   id: 'le-van-tam-park',
@@ -195,6 +195,81 @@ test('sendHermesMessage falls back to local get_route dispatch when CLIProxy is 
     assert.match(reply, /Công viên Tao Đàn/);
     assert.match(reply, /1\.4 km|8 phút|81\/100/);
     assert.doesNotMatch(reply, /CLIProxy đang ngủ quên/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Agent route tool schema allows contextual routing without forced preference prompting', () => {
+  const getRouteTool = AGENT_TOOLS.find((tool) => tool.function?.name === 'get_route')?.function;
+  const navigateTool = AGENT_TOOLS.find((tool) => tool.function?.name === 'navigate_map')?.function;
+
+  assert.ok(getRouteTool);
+  assert.ok(navigateTool);
+  assert.doesNotMatch(getRouteTool.description, /ask\/choose|ask.*preference|choose.*fastest|nhanh.*mát/i);
+  assert.equal(getRouteTool.parameters.required.length, 0);
+  assert.equal(navigateTool.parameters.required.length, 0);
+  assert.deepEqual(getRouteTool.parameters.properties.preference.enum.includes('coolest'), true);
+  assert.deepEqual(getRouteTool.parameters.properties.preference.enum.includes('mát'), true);
+});
+
+test('clear route request with known destination dispatches without asking route type', async () => {
+  const originalFetch = globalThis.fetch;
+  const freshRoute = routeFor(DESTINATION_B);
+  let callbackCount = 0;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic clear route dispatch');
+  };
+
+  try {
+    const reply = await sendHermesMessage(
+      'Tìm đường tới Công viên Tao Đàn',
+      [],
+      { places: [DESTINATION_A, DESTINATION_B], routes: [], selectedPlace: null },
+      {
+        async get_route(args) {
+          callbackCount += 1;
+          assert.equal(args.placeName, DESTINATION_B.name);
+          assert.equal(args.preference, 'fastest');
+          return { routes: [freshRoute], selectedPlace: DESTINATION_B, preference: args.preference };
+        },
+      },
+    );
+
+    assert.equal(callbackCount, 1);
+    assert.match(reply, /Công viên Tao Đàn/);
+    assert.doesNotMatch(reply, /nhanh.*mát|mát.*nhanh|fastest|coolest|chọn.*tuyến|loại tuyến/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('ambiguous route intent asks one subtle destination follow-up without route execution', async () => {
+  const originalFetch = globalThis.fetch;
+  let callbackCount = 0;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy unavailable');
+  };
+
+  try {
+    const reply = await sendHermesMessage(
+      'Tìm đường giúp tôi',
+      [],
+      { places: [], routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A },
+      {
+        async get_route() {
+          callbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+      },
+    );
+
+    assert.equal(callbackCount, 0);
+    assert.match(reply, /đi đâu|tới đâu|chỗ nào|điểm đến/i);
+    assert.doesNotMatch(reply, /nhanh.*mát|mát.*nhanh|fastest|coolest|chọn.*tuyến|loại tuyến/i);
+    assert.equal(reply.split(/[.!?。]/).filter((part) => part.trim()).length <= 2, true);
   } finally {
     globalThis.fetch = originalFetch;
   }

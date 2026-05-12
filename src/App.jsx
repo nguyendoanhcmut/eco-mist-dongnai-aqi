@@ -50,6 +50,7 @@ function App() {
   const [places, setPlaces] = useState(HCM_PLACES)
   const [selectedPlace, setSelectedPlace] = useState(null)
   const [routes, setRoutes] = useState([])
+  const [routeCandidates, setRouteCandidates] = useState([])
   const [weather, setWeather] = useState(null)
   const [userLocation] = useState(USER_LOCATION)
   const [flyToLocation, setFlyToLocation] = useState(null)
@@ -145,14 +146,26 @@ function App() {
     fromLat = userLocation.lat,
     fromLng = userLocation.lng,
     preference = 'fastest',
+    candidateMode = null,
   }) => {
     const routePreference = normalizeRoutePreference(preference)
     return routeRunnerRef.current.run({
       loadRoutes: async () => {
-        const nextRoutes = await getAlternativeRoutes(toLat, toLng, fromLat, fromLng, routePreference)
-        return nextRoutes.slice(0, 1)
+        const nextRoutes = await getAlternativeRoutes(toLat, toLng, fromLat, fromLng, routePreference, {
+          candidateMode,
+        })
+        return candidateMode === 'cool' ? nextRoutes.slice(0, 2) : nextRoutes.slice(0, 1)
       },
-      commitRoutes: (singleRoute) => setRoutes(singleRoute),
+      commitRoutes: (nextRoutes) => {
+        if (candidateMode === 'cool') {
+          setRouteCandidates(nextRoutes.slice(0, 2))
+          setRoutes(nextRoutes.slice(0, 1))
+          return
+        }
+
+        setRouteCandidates([])
+        setRoutes(nextRoutes.slice(0, 1))
+      },
     })
   }, [userLocation])
 
@@ -193,8 +206,21 @@ function App() {
 
   const handleRouteToPlace = useCallback(async (place = selectedPlace) => {
     if (!place) return []
-    return drawRoutes(place, 'coolest')
-  }, [drawRoutes, selectedPlace])
+    const target = place || selectedPlace
+    setSelectedPlace(target)
+    const result = await runRouteCalculation({
+      toLat: target.lat,
+      toLng: target.lng,
+      preference: 'coolest',
+      candidateMode: 'cool',
+    })
+    return result.stale ? [] : result.routes
+  }, [runRouteCalculation, selectedPlace])
+
+  const handleSelectRouteCandidate = useCallback((candidate) => {
+    if (!candidate) return
+    setRoutes([candidate])
+  }, [])
 
   const navigateMap = useCallback(async ({ placeName, lat, lng, preference } = {}) => {
     const normalized = placeName?.trim().toLowerCase()
@@ -317,6 +343,30 @@ function App() {
           flyToLocation={flyToLocation}
           flyToTarget={flyToLocation}
         />
+        {routeCandidates.length > 0 && (
+          <section className="route-candidates-panel" aria-label="Hai gợi ý tuyến mát">
+            <div className="route-candidates-title">Chọn tuyến mát</div>
+            <div className="route-candidates-list">
+              {routeCandidates.map((candidate, index) => {
+                const isActive = routes[0]?.id === candidate.id
+                return (
+                  <button
+                    key={candidate.id}
+                    className={`route-candidate-card${isActive ? ' active' : ''}`}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => handleSelectRouteCandidate(candidate)}
+                  >
+                    <span className="route-candidate-name">{candidate.label || `Tuyến mát ${index + 1}`}</span>
+                    <span className="route-candidate-meta">
+                      {candidate.distanceText} · {candidate.durationText} · Dễ chịu {Math.round(candidate.comfortScore || 0)}/100
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+        )}
       </main>
       <AgentChat appContext={appContext} toolCallbacks={toolCallbacks} />
     </div>

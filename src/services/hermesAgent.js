@@ -28,7 +28,7 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'get_route',
-      description: 'Get exactly one route from the user location to a destination. Ask/choose preference before calling: fastest or coolest.',
+      description: 'Get one contextual route from the fixed user location to a clear destination. Preference is optional; use coolest for explicit cool, green, shady, mát, thoáng wording.',
       parameters: {
         type: 'object',
         properties: {
@@ -261,6 +261,12 @@ async function tryLocalRouteDispatch(userMessage, callbacks = {}, context = {}) 
   return formatLocalRouteReply(routeResult, place, preference);
 }
 
+function tryLocalRouteClarification(userMessage, context = {}) {
+  if (!isRouteIntent(userMessage)) return null;
+  if (findPlaceMention(userMessage, context)) return null;
+  return 'Bạn muốn đi tới chỗ nào? Nói tên điểm đến thôi, tôi tính tuyến cho gọn.';
+}
+
 async function callAppTool(callbacks = {}, toolName, args) {
   if (typeof callbacks.onToolAction === 'function') return callbacks.onToolAction(toolName, args);
   if (typeof callbacks[toolName] === 'function') return callbacks[toolName](args);
@@ -390,6 +396,9 @@ export async function sendHermesMessage(userMessage, history = [], context = {},
     } catch {
       // Preserve the original CLIProxy failure message if local route recovery also fails.
     }
+
+    const localRouteClarification = tryLocalRouteClarification(userMessage, context);
+    if (localRouteClarification) return localRouteClarification;
 
     const weather = context.weather ? `AQI ${context.weather.aqi}, ${context.weather.temp}°C` : 'chưa có dữ liệu thời tiết live';
     return `CLIProxy đang ngủ quên: ${error.message}. Dữ liệu hiện có: ${weather}. Hỏi lại sau một nhịp nhé.`;

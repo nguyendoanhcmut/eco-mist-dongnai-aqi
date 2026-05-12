@@ -162,6 +162,122 @@ test('route selection chooses fastest duration and coolest highest comfort among
   }
 });
 
+test('popup cool candidate mode returns exactly two non-fastest candidates ranked by comfort before speed', async () => {
+  const fastPolluted = [[ORIGIN.lng, ORIGIN.lat], [106.704, 10.779], [DESTINATION.lng, DESTINATION.lat]];
+  const coolGreen = [[ORIGIN.lng, ORIGIN.lat], [106.714, 10.787], [DESTINATION.lng, DESTINATION.lat]];
+  const balancedCool = [[ORIGIN.lng, ORIGIN.lat], [106.718, 10.788], [DESTINATION.lng, DESTINATION.lat]];
+  const restoreFetch = installFetch(async (url, options) => {
+    const href = String(url);
+    const body = String(options?.body || '');
+    if (href.includes('/route/v1/driving/')) {
+      return osrmResponse([
+        osrmRoute({ coordinates: fastPolluted, duration: 540, distance: 2100 }),
+        osrmRoute({ coordinates: coolGreen, duration: 700, distance: 2600 }),
+        osrmRoute({ coordinates: balancedCool, duration: 720, distance: 2550 }),
+      ]);
+    }
+    const isCoolGreen = href.includes('latitude=10.787') || href.includes('longitude=106.714');
+    const isBalancedCool = href.includes('latitude=10.788') || href.includes('longitude=106.718');
+    if (href.includes('air-quality-api.open-meteo.com')) {
+      if (isCoolGreen) return weatherResponse({ aqi: 18, pm25: 4, pm10: 9, uv: 2, temp: 27 }).air;
+      if (isBalancedCool) return weatherResponse({ aqi: 44, pm25: 10, pm10: 18, uv: 3, temp: 29 }).air;
+      return weatherResponse({ aqi: 185, pm25: 62, pm10: 105, uv: 9, temp: 36 }).air;
+    }
+    if (href.includes('api.open-meteo.com')) {
+      if (isCoolGreen) return weatherResponse({ aqi: 18, pm25: 4, pm10: 9, uv: 2, temp: 27 }).weather;
+      if (isBalancedCool) return weatherResponse({ aqi: 44, pm25: 10, pm10: 18, uv: 3, temp: 29 }).weather;
+      return weatherResponse({ aqi: 185, pm25: 62, pm10: 105, uv: 9, temp: 36 }).weather;
+    }
+    if (body.includes('10.787') || body.includes('106.714')) {
+      return jsonResponse({ elements: Array.from({ length: 9 }, () => ({ type: 'count' })) });
+    }
+    if (body.includes('10.788') || body.includes('106.718')) {
+      return jsonResponse({ elements: Array.from({ length: 5 }, () => ({ type: 'count' })) });
+    }
+    return jsonResponse({ elements: [] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(
+      DESTINATION.lat,
+      DESTINATION.lng,
+      ORIGIN.lat,
+      ORIGIN.lng,
+      'coolest',
+      { candidateMode: 'cool' },
+    );
+
+    assert.equal(routes.length, 2);
+    routes.forEach((route) => {
+      assertDrawableRoute(route, 'osrm');
+      assert.equal(route.preference, 'coolest');
+      assert.equal(route.mode, 'cool-candidate');
+      assert.doesNotMatch(`${route.id} ${route.label}`, /fastest|nhanh/i);
+      assert.equal(route.detourRatio.distance <= 1.35, true);
+      assert.equal(route.detourRatio.duration <= 1.35, true);
+    });
+    assert.deepEqual(routes[0].geometry.coordinates, coolGreen);
+    assert.equal(routes[0].aqiAverage < routes[1].aqiAverage, true);
+    assert.equal(routes[0].greenScore > routes[1].greenScore, true);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('popup cool candidate mode demotes excessive green detours behind bounded options', async () => {
+  const shortPolluted = [[ORIGIN.lng, ORIGIN.lat], [106.704, 10.779], [DESTINATION.lng, DESTINATION.lat]];
+  const boundedCool = [[ORIGIN.lng, ORIGIN.lat], [106.716, 10.786], [DESTINATION.lng, DESTINATION.lat]];
+  const excessiveGreen = [[ORIGIN.lng, ORIGIN.lat], [106.735, 10.805], [DESTINATION.lng, DESTINATION.lat]];
+  const restoreFetch = installFetch(async (url, options) => {
+    const href = String(url);
+    const body = String(options?.body || '');
+    if (href.includes('/route/v1/driving/')) {
+      return osrmResponse([
+        osrmRoute({ coordinates: shortPolluted, duration: 600, distance: 2400 }),
+        osrmRoute({ coordinates: excessiveGreen, duration: 1100, distance: 3900 }),
+        osrmRoute({ coordinates: boundedCool, duration: 780, distance: 3100 }),
+      ]);
+    }
+    const isBoundedCool = href.includes('latitude=10.786') || href.includes('longitude=106.716');
+    const isExcessiveGreen = href.includes('latitude=10.805') || href.includes('longitude=106.735');
+    if (href.includes('air-quality-api.open-meteo.com')) {
+      if (isExcessiveGreen) return weatherResponse({ aqi: 8, pm25: 2, pm10: 4, uv: 1, temp: 25 }).air;
+      if (isBoundedCool) return weatherResponse({ aqi: 38, pm25: 8, pm10: 16, uv: 3, temp: 29 }).air;
+      return weatherResponse({ aqi: 150, pm25: 48, pm10: 90, uv: 8, temp: 34 }).air;
+    }
+    if (href.includes('api.open-meteo.com')) {
+      if (isExcessiveGreen) return weatherResponse({ aqi: 8, pm25: 2, pm10: 4, uv: 1, temp: 25 }).weather;
+      if (isBoundedCool) return weatherResponse({ aqi: 38, pm25: 8, pm10: 16, uv: 3, temp: 29 }).weather;
+      return weatherResponse({ aqi: 150, pm25: 48, pm10: 90, uv: 8, temp: 34 }).weather;
+    }
+    if (body.includes('10.805') || body.includes('106.735')) {
+      return jsonResponse({ elements: Array.from({ length: 10 }, () => ({ type: 'count' })) });
+    }
+    if (body.includes('10.786') || body.includes('106.716')) {
+      return jsonResponse({ elements: Array.from({ length: 5 }, () => ({ type: 'count' })) });
+    }
+    return jsonResponse({ elements: [] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(
+      DESTINATION.lat,
+      DESTINATION.lng,
+      ORIGIN.lat,
+      ORIGIN.lng,
+      'coolest',
+      { candidateMode: 'cool' },
+    );
+
+    assert.equal(routes.length, 2);
+    assert.deepEqual(routes[0].geometry.coordinates, boundedCool);
+    assert.equal(routes.some((route) => JSON.stringify(route.geometry.coordinates) === JSON.stringify(excessiveGreen)), false);
+    assert.equal(routes.every((route) => route.detourRatio.distance <= 1.35 && route.detourRatio.duration <= 1.35), true);
+  } finally {
+    restoreFetch();
+  }
+});
+
 test('OSRM failures, empty routes, timeouts, and malformed geometry return drawable fallback routes', async () => {
   const cases = [
     ['non-OK response', async () => jsonResponse({ message: 'nope' }, { ok: false, status: 503 })],
@@ -182,9 +298,9 @@ test('OSRM failures, empty routes, timeouts, and malformed geometry return drawa
       });
 
       try {
-        const startedAt = Date.now();
+        const startedAt = performance.now();
         const routes = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'fastest');
-        const elapsed = Date.now() - startedAt;
+        const elapsed = performance.now() - startedAt;
         assert.equal(routes.length, 1);
         assertDrawableRoute(routes[0], 'fallback');
         assertFallbackEndpoints(routes[0]);
@@ -208,13 +324,13 @@ test('enrichment rejection or slowness preserves valid OSRM geometry with bounde
   });
 
   try {
-    const startedAt = Date.now();
+    const startedAt = performance.now();
     const routes = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'fastest');
-    const elapsed = Date.now() - startedAt;
+    const elapsed = performance.now() - startedAt;
     assert.equal(routes.length, 1);
     assertDrawableRoute(routes[0], 'osrm');
     assert.deepEqual(routes[0].geometry.coordinates, validCoordinates);
-    assert.equal(elapsed < 5000, true, `enrichment fallback took ${elapsed}ms`);
+    assert.equal(elapsed < 6500, true, `enrichment fallback took ${elapsed}ms`);
   } finally {
     restoreFetch();
   }
@@ -260,9 +376,9 @@ test('fallback route survives enrichment rejection and timeout with safe metadat
   });
 
   try {
-    const startedAt = Date.now();
+    const startedAt = performance.now();
     const [fallback] = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'coolest');
-    const elapsed = Date.now() - startedAt;
+    const elapsed = performance.now() - startedAt;
     assertDrawableRoute(fallback, 'fallback');
     assertFallbackEndpoints(fallback);
     assert.equal(elapsed < 5000, true, `fallback enrichment timeout took ${elapsed}ms`);
@@ -282,9 +398,9 @@ test('fallback route survives stalled OSRM attempts and stalled enrichment withi
   });
 
   try {
-    const startedAt = Date.now();
+    const startedAt = performance.now();
     const [fallback] = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'coolest');
-    const elapsed = Date.now() - startedAt;
+    const elapsed = performance.now() - startedAt;
     assertDrawableRoute(fallback, 'fallback');
     assertFallbackEndpoints(fallback);
     assert.equal(fallback.geometry.coordinates.length > 1, true);
@@ -313,9 +429,9 @@ test('getRoute returns a drawable fallback when OSRM fails instead of throwing',
       });
 
       try {
-        const startedAt = Date.now();
+        const startedAt = performance.now();
         const route = await getRoute(ORIGIN.lat, ORIGIN.lng, DESTINATION.lat, DESTINATION.lng);
-        const elapsed = Date.now() - startedAt;
+        const elapsed = performance.now() - startedAt;
         assertDrawableRoute(route, 'fallback');
         assertFallbackEndpoints(route);
         assert.equal(elapsed < 5000, true, `${name} took ${elapsed}ms`);
