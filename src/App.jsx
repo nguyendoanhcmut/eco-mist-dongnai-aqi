@@ -13,6 +13,12 @@ import { HCM_PLACES } from './data/hcmPlaces.js'
 import { USER_LOCATION, HCM_CENTER } from './config.js'
 import { normalizeRoutePreference, normalizeRouteToolArgs } from './services/routeContract.js'
 import { createPlacePopupSelection, createSearchPlace } from './services/placePopupFlow.js'
+import {
+  createValidationSnapshot,
+  sanitizeValidationEvent,
+  summarizePlace,
+  summarizeValidationRoute,
+} from './services/validationDebug.js'
 
 const REFRESH_INTERVAL_MS = 180000
 const MEMORY_KEY = 'mapmat_memory'
@@ -42,6 +48,7 @@ function getAqiStatus(aqi) {
 
 function App() {
   const routeRunnerRef = useRef(createLatestRouteRunner())
+  const validationEventsRef = useRef([])
   const [liveAqi, setLiveAqi] = useState({})
   const [, setApiStatus] = useState('loading')
   const [isFetching, setIsFetching] = useState(true)
@@ -60,6 +67,13 @@ function App() {
   })
 
   const liveStations = useMemo(() => stations.filter((station) => station.live), [])
+
+  const recordValidationEvent = useCallback((event) => {
+    validationEventsRef.current = [
+      ...validationEventsRef.current,
+      sanitizeValidationEvent(event),
+    ].slice(-50)
+  }, [])
 
   const loadLiveAqi = useCallback(async () => {
     setIsFetching(true)
@@ -149,25 +163,50 @@ function App() {
     candidateMode = null,
   }) => {
     const routePreference = normalizeRoutePreference(preference)
-    return routeRunnerRef.current.run({
-      loadRoutes: async () => {
-        const nextRoutes = await getAlternativeRoutes(toLat, toLng, fromLat, fromLng, routePreference, {
-          candidateMode,
-        })
-        return candidateMode === 'cool' ? nextRoutes.slice(0, 2) : nextRoutes.slice(0, 1)
-      },
-      commitRoutes: (nextRoutes) => {
-        if (candidateMode === 'cool') {
-          setRouteCandidates(nextRoutes.slice(0, 2))
-          setRoutes(nextRoutes.slice(0, 1))
-          return
-        }
+    const routeEvent = {
+      type: 'route_request',
+      origin: { lat: fromLat, lng: fromLng },
+      destination: { lat: toLat, lng: toLng },
+      preference: routePreference,
+      candidateMode: candidateMode || 'single',
+    }
 
-        setRouteCandidates([])
-        setRoutes(nextRoutes.slice(0, 1))
-      },
-    })
-  }, [userLocation])
+    recordValidationEvent(routeEvent)
+
+    try {
+      const result = await routeRunnerRef.current.run({
+        loadRoutes: async () => {
+          const nextRoutes = await getAlternativeRoutes(toLat, toLng, fromLat, fromLng, routePreference, {
+            candidateMode,
+          })
+          return candidateMode === 'cool' ? nextRoutes.slice(0, 2) : nextRoutes.slice(0, 1)
+        },
+        commitRoutes: (nextRoutes) => {
+          if (candidateMode === 'cool') {
+            setRouteCandidates(nextRoutes.slice(0, 2))
+            setRoutes(nextRoutes.slice(0, 1))
+            return
+          }
+
+          setRouteCandidates([])
+          setRoutes(nextRoutes.slice(0, 1))
+        },
+      })
+
+      recordValidationEvent({
+        ...routeEvent,
+        type: 'route_result',
+        routeCount: result.routes.length,
+        candidateCount: candidateMode === 'cool' ? result.routes.length : 0,
+        routes: result.routes,
+        stale: result.stale,
+      })
+      return result
+    } catch (error) {
+      recordValidationEvent({ ...routeEvent, type: 'route_error', error: error.message })
+      throw error
+    }
+  }, [recordValidationEvent, userLocation])
 
   const handleSelectPlace = useCallback((place) => {
     const selection = createPlacePopupSelection(place)
@@ -256,6 +295,16 @@ function App() {
       setPlaces(mergedPlaces)
       setSelectedPlace(selectedResultPlace)
       if (selectedResultPlace) setFlyToLocation({ lat: selectedResultPlace.lat, lng: selectedResultPlace.lng, zoom: 15, id: selectedResultPlace.id })
+      recordValidationEvent({
+        type: 'tool_result',
+        toolName: 'search_places',
+        category,
+        origin: { lat: args.lat ?? userLocation.lat, lng: args.lng ?? userLocation.lng },
+        selectedPlace: selectedResultPlace,
+        routeCount: 0,
+        ok: true,
+        note: `${categoryPlaces.length} curated/search places available`,
+      })
       return { ...result, places: categoryPlaces }
     },
     async get_route(args = {}) {
@@ -279,14 +328,44 @@ function App() {
         setSelectedPlace(target)
         setFlyToLocation({ lat: toLat, lng: toLng, zoom: 15, id: target.id })
       }
+      recordValidationEvent({
+        type: 'tool_result',
+        toolName: 'get_route',
+        preference,
+        origin: { lat: routeArgs.fromLat ?? userLocation.lat, lng: routeArgs.fromLng ?? userLocation.lng },
+        destination: { lat: toLat, lng: toLng },
+        selectedPlace: target || null,
+        routeCount: singleRoute.length,
+        routes: singleRoute,
+        ok: singleRoute.length > 0,
+      })
       return { routes: singleRoute, selectedPlace: target || null, preference }
     },
     async navigate_map(args = {}) {
-      return navigateMap(normalizeRouteToolArgs(args))
+      const result = await navigateMap(normalizeRouteToolArgs(args))
+      recordValidationEvent({
+        type: 'tool_result',
+        toolName: 'navigate_map',
+        preference: normalizeRouteToolArgs(args).preference,
+        destination: result?.selectedPlace ? { lat: result.selectedPlace.lat, lng: result.selectedPlace.lng } : null,
+        selectedPlace: result?.selectedPlace || null,
+        routeCount: Array.isArray(result?.routes) ? result.routes.length : 0,
+        routes: Array.isArray(result?.routes) ? result.routes : [],
+        ok: !result?.error,
+        error: result?.error,
+      })
+      return result
     },
     async get_current_environment(args = {}) {
       const nextWeather = await getWeather(args.lat ?? userLocation.lat, args.lng ?? userLocation.lng)
       setWeather(nextWeather)
+      recordValidationEvent({
+        type: 'tool_result',
+        toolName: 'get_current_environment',
+        origin: { lat: args.lat ?? userLocation.lat, lng: args.lng ?? userLocation.lng },
+        ok: true,
+        note: `AQI ${nextWeather.aqi ?? 'n/a'}, ${nextWeather.temp ?? 'n/a'}°C`,
+      })
       return nextWeather
     },
     remember_user_info(args = {}) {
@@ -299,7 +378,7 @@ function App() {
       setUserMemory(nextMemory)
       return { ok: true, memory: nextMemory }
     },
-  }), [navigateMap, places, runRouteCalculation, selectedPlace, userMemory, userLocation])
+  }), [navigateMap, places, recordValidationEvent, runRouteCalculation, selectedPlace, userMemory, userLocation])
 
   const appContext = useMemo(() => ({
     places,
@@ -310,6 +389,71 @@ function App() {
     userLocation,
     mapCenter: userLocation ? [userLocation.lng, userLocation.lat] : HCM_CENTER,
   }), [places, selectedPlace, routes, weather, userMemory, userLocation])
+
+  useEffect(() => {
+    window.__MAPMAT_VALIDATION__ = {
+      getSnapshot() {
+        return createValidationSnapshot({
+          places,
+          selectedPlace,
+          routes,
+          routeCandidates,
+          weather,
+          userMemory,
+          userPins,
+          userLocation,
+          mapCenter: appContext.mapCenter,
+          validationEvents: validationEventsRef.current,
+        })
+      },
+      clearEvents() {
+        validationEventsRef.current = []
+      },
+      openPlaceById(id) {
+        const place = places.find((item) => String(item.id) === String(id))
+        if (!place) return { ok: false, error: 'place_not_found' }
+        handleSelectPlace(place)
+        return { ok: true, selectedPlace: summarizePlace(place) }
+      },
+      async routePlaceById(id) {
+        const place = places.find((item) => String(item.id) === String(id))
+        if (!place) return { ok: false, error: 'place_not_found' }
+        const nextRoutes = await handleRouteToPlace(place)
+        return { ok: nextRoutes.length > 0, routes: nextRoutes.map(summarizeValidationRoute) }
+      },
+      selectRouteCandidate(index = 0) {
+        const candidate = routeCandidates[Number(index)]
+        if (!candidate) return { ok: false, error: 'candidate_not_found' }
+        handleSelectRouteCandidate(candidate)
+        return { ok: true, route: summarizeValidationRoute(candidate) }
+      },
+      resetTransientState() {
+        setSelectedStationId(null)
+        setSelectedPlace(null)
+        setRoutes([])
+        setRouteCandidates([])
+        setFlyToLocation(null)
+        return { ok: true }
+      },
+    }
+
+    return () => {
+      delete window.__MAPMAT_VALIDATION__
+    }
+  }, [
+    appContext.mapCenter,
+    handleRouteToPlace,
+    handleSelectPlace,
+    handleSelectRouteCandidate,
+    places,
+    routeCandidates,
+    routes,
+    selectedPlace,
+    userLocation,
+    userMemory,
+    userPins,
+    weather,
+  ])
 
   return (
     <div className="app-shell">
