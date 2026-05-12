@@ -1,16 +1,32 @@
-# React + Vite
+# Map Mát / Eco-Mist
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Map Mát is a React + Vite + MapLibre app for exploring Đồng Nai air quality and eco-conscious route options. It combines public weather, air-quality, map, and routing data to display map context and render route recommendations, including the best route layer (`route-best`) and agent-triggered `get_route` flows.
 
-Currently, two official plugins are available:
+## Setup and Run
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```bash
+npm install --no-audit --no-fund
+npm run dev -- --host 127.0.0.1 --port 5178 --strictPort
+```
 
-## React Compiler
+Open the app at:
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+```text
+http://127.0.0.1:5178/eco-mist-dongnai-aqi/
+```
 
-## Expanding the ESLint configuration
+## Validation
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+```bash
+npm run lint -- --max-warnings=0
+npm run build
+node --test
+```
+
+Route validation was performed against the local Vite URL above with real public APIs. The route flow includes timeout/fallback resilience in the route service, MapLibre rendering for `route-best`, agent callback dispatch for `get_route`, and shared route contract support with preference aliases.
+
+## External APIs
+
+The app uses public OSRM routing, Open-Meteo weather/air-quality, and Overpass data. These services can be intermittently slow or rate-limited, so route validation may occasionally require retrying.
+
+Runtime environment values belong in `.env`, which is excluded from source control. Do not commit or document secret values.
