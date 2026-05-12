@@ -15,23 +15,5 @@ export const API_CONFIG = {
 export const USER_LOCATION = { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn', fallback: true };
 
 export function getUserLocation() {
-  const fallback = { ...USER_LOCATION };
-
-  return new Promise((resolve) => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      resolve(fallback);
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      (position) => resolve({
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-        label: 'Vị trí hiện tại của bạn',
-        fallback: false
-      }),
-      () => resolve(fallback),
-      { enableHighAccuracy: true, timeout: 7000, maximumAge: 180000 }
-    );
-  });
+  return Promise.resolve({ ...USER_LOCATION });
 }

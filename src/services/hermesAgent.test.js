@@ -199,3 +199,50 @@ test('sendHermesMessage falls back to local get_route dispatch when CLIProxy is 
     globalThis.fetch = originalFetch;
   }
 });
+
+test('sendHermesMessage includes fixed location and curated HCMC place metadata in Agent context', async () => {
+  const originalFetch = globalThis.fetch;
+  let systemPrompt = '';
+
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    const body = JSON.parse(options.body);
+    systemPrompt = body.messages.find((message) => message.role === 'system')?.content || '';
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Có dữ liệu HCMC rồi, không cần hỏi vị trí.',
+        },
+      }],
+    });
+  };
+
+  try {
+    const places = [
+      { ...DESTINATION_A, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'đi bộ'], description_vi: 'Công viên nhiều bóng mát.' },
+      { ...DESTINATION_B, type: 'park', district: 'Quận 3', tags: ['trung tâm', 'rợp cây'], description_vi: 'Mảng xanh trung tâm.' },
+    ];
+
+    const reply = await sendHermesMessage(
+      'Gợi ý công viên gần đây',
+      [],
+      {
+        places,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+        mapCenter: [106.7009, 10.7769],
+      },
+      {},
+    );
+
+    assert.match(reply, /HCMC|vị trí|dữ liệu/i);
+    assert.match(systemPrompt, /10\.7769/);
+    assert.match(systemPrompt, /106\.7009/);
+    assert.match(systemPrompt, /le-van-tam-park/);
+    assert.match(systemPrompt, /tao-dan-park/);
+    assert.match(systemPrompt, /Quận 1/);
+    assert.match(systemPrompt, /Quận 3/);
+    assert.match(systemPrompt, /description_vi|Công viên nhiều bóng mát/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

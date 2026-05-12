@@ -127,13 +127,31 @@ function writeUserMemory(information) {
   }
 }
 
-function buildContext(context = {}) {
+function summarizePlace(place) {
   return [
+    place.id ? `id=${place.id}` : '',
+    place.name || '',
+    place.type ? `type=${place.type}` : '',
+    place.district ? `district=${place.district}` : '',
+    Number.isFinite(Number(place.lat)) && Number.isFinite(Number(place.lng)) ? `lat=${place.lat},lng=${place.lng}` : '',
+    Array.isArray(place.tags) && place.tags.length ? `tags=${place.tags.slice(0, 4).join('|')}` : '',
+    place.description_vi ? `description_vi=${place.description_vi}` : ''
+  ].filter(Boolean).join(' | ');
+}
+
+function buildContext(context = {}) {
+  const userLocation = context.userLocation;
+  const mapCenter = context.mapCenter;
+  return [
+    Number.isFinite(Number(userLocation?.lat)) && Number.isFinite(Number(userLocation?.lng))
+      ? `Vị trí cố định của người dùng: lat=${userLocation.lat}, lng=${userLocation.lng}${userLocation.label ? ` (${userLocation.label})` : ''}. Dùng tọa độ này làm mặc định cho weather, search_places, get_current_environment và get_route khi args thiếu vị trí.`
+      : '',
+    Array.isArray(mapCenter) && mapCenter.length >= 2 ? `Tâm bản đồ hiện tại: lng=${mapCenter[0]}, lat=${mapCenter[1]}` : '',
     context.mood ? `Mood người dùng: ${context.mood}` : '',
     context.weather ? `Thời tiết/AQI: ${context.weather.temp}°C, ẩm ${context.weather.humidity}%, gió ${context.weather.wind_speed} m/s, AQI ${context.weather.aqi}, PM2.5 ${context.weather.pm25}` : '',
-    context.selectedPlace ? `Địa điểm đang chọn: ${context.selectedPlace.name} (${context.selectedPlace.description_vi || 'chưa có mô tả'})` : '',
+    context.selectedPlace ? `Địa điểm đang chọn: ${summarizePlace(context.selectedPlace)}` : '',
     context.routes?.length ? `Tuyến đang hiển thị: ${context.routes.slice(0, 1).map((route) => `${route.label} ${route.durationText}, ${route.distanceText}, độ dễ chịu ${route.comfortScore || 'demo'}/100`).join('; ')}` : '',
-    context.places?.length ? `Địa điểm vừa tìm: ${context.places.slice(0, 5).map((place) => place.name).join(', ')}` : ''
+    context.places?.length ? `Địa điểm HCMC vừa tìm: ${context.places.slice(0, 8).map((place) => summarizePlace(place)).join('\n')}` : ''
   ].filter(Boolean).join('\n');
 }
 

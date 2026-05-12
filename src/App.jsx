@@ -10,12 +10,28 @@ import { createLatestRouteRunner } from './services/latestRouteRunner.js'
 import { getAlternativeRoutes } from './services/routeService.js'
 import { getWeather } from './services/weatherService.js'
 import { HCM_PLACES } from './data/hcmPlaces.js'
-import { getUserLocation, USER_LOCATION, HCM_CENTER } from './config.js'
+import { USER_LOCATION, HCM_CENTER } from './config.js'
 import { normalizeRoutePreference, normalizeRouteToolArgs } from './services/routeContract.js'
 
 const REFRESH_INTERVAL_MS = 180000
 const MEMORY_KEY = 'mapmat_memory'
 const PINS_KEY = 'mapmat_pins'
+
+function mergeWithCuratedPlaces(nextPlaces = []) {
+  const mergedPlaces = [...HCM_PLACES]
+  nextPlaces.forEach((place) => {
+    if (!mergedPlaces.some((item) => item.id === place.id)) mergedPlaces.push(place)
+  })
+  return mergedPlaces
+}
+
+function mergeCategoryFallbackPlaces(category, nextPlaces = []) {
+  const mergedPlaces = HCM_PLACES.filter((place) => place.type === category)
+  nextPlaces.forEach((place) => {
+    if (!mergedPlaces.some((item) => item.id === place.id)) mergedPlaces.push(place)
+  })
+  return mergedPlaces
+}
 
 function getAqiStatus(aqi) {
   if (aqi > 150) return 'unhealthy'
@@ -34,7 +50,7 @@ function App() {
   const [selectedPlace, setSelectedPlace] = useState(null)
   const [routes, setRoutes] = useState([])
   const [weather, setWeather] = useState(null)
-  const [userLocation, setUserLocation] = useState(USER_LOCATION)
+  const [userLocation] = useState(USER_LOCATION)
   const [flyToLocation, setFlyToLocation] = useState(null)
   const [userMemory, setUserMemory] = useState(() => window.localStorage.getItem(MEMORY_KEY) || '')
   const [userPins, setUserPins] = useState(() => {
@@ -69,14 +85,6 @@ function App() {
 
   useEffect(() => {
     let active = true
-    getUserLocation().then((location) => {
-      if (active) setUserLocation(location)
-    })
-    return () => { active = false }
-  }, [])
-
-  useEffect(() => {
-    let active = true
     getWeather(userLocation.lat, userLocation.lng).then((nextWeather) => {
       if (active) setWeather(nextWeather)
     })
@@ -87,10 +95,7 @@ function App() {
     let active = true
     searchPlaces('restaurant', userLocation.lat, userLocation.lng, 2600).then((result) => {
       if (!active) return
-      const mergedPlaces = [...HCM_PLACES]
-      result.places.forEach((place) => {
-        if (!mergedPlaces.some((item) => item.id === place.id)) mergedPlaces.push(place)
-      })
+      const mergedPlaces = mergeWithCuratedPlaces(result.places)
       setPlaces(mergedPlaces)
       setSelectedPlace((currentPlace) => currentPlace || mergedPlaces[0] || null)
     })
@@ -215,11 +220,14 @@ function App() {
   const toolCallbacks = useMemo(() => ({
     async search_places(args = {}) {
       const category = args.category || 'restaurant'
-      const result = await searchPlaces(category, args.lat || userLocation.lat, args.lng || userLocation.lng, args.radius || 2600)
-      setPlaces(result.places)
-      setSelectedPlace(result.places[0] || null)
-      if (result.places[0]) setFlyToLocation({ lat: result.places[0].lat, lng: result.places[0].lng, zoom: 15, id: result.places[0].id })
-      return result
+      const result = await searchPlaces(category, args.lat ?? userLocation.lat, args.lng ?? userLocation.lng, args.radius || 2600)
+      const mergedPlaces = mergeWithCuratedPlaces(result.places)
+      const categoryPlaces = mergeCategoryFallbackPlaces(category, result.places)
+      const selectedResultPlace = result.places[0] || categoryPlaces[0] || null
+      setPlaces(mergedPlaces)
+      setSelectedPlace(selectedResultPlace)
+      if (selectedResultPlace) setFlyToLocation({ lat: selectedResultPlace.lat, lng: selectedResultPlace.lng, zoom: 15, id: selectedResultPlace.id })
+      return { ...result, places: categoryPlaces }
     },
     async get_route(args = {}) {
       const routeArgs = normalizeRouteToolArgs(args)
@@ -248,7 +256,7 @@ function App() {
       return navigateMap(normalizeRouteToolArgs(args))
     },
     async get_current_environment(args = {}) {
-      const nextWeather = await getWeather(args.lat || userLocation.lat, args.lng || userLocation.lng)
+      const nextWeather = await getWeather(args.lat ?? userLocation.lat, args.lng ?? userLocation.lng)
       setWeather(nextWeather)
       return nextWeather
     },
