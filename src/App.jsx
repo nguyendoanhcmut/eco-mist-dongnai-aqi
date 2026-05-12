@@ -12,6 +12,7 @@ import { getWeather } from './services/weatherService.js'
 import { HCM_PLACES } from './data/hcmPlaces.js'
 import { USER_LOCATION, HCM_CENTER } from './config.js'
 import { normalizeRoutePreference, normalizeRouteToolArgs } from './services/routeContract.js'
+import { createPlacePopupSelection, createSearchPlace } from './services/placePopupFlow.js'
 
 const REFRESH_INTERVAL_MS = 180000
 const MEMORY_KEY = 'mapmat_memory'
@@ -97,7 +98,6 @@ function App() {
       if (!active) return
       const mergedPlaces = mergeWithCuratedPlaces(result.places)
       setPlaces(mergedPlaces)
-      setSelectedPlace((currentPlace) => currentPlace || mergedPlaces[0] || null)
     })
     return () => { active = false }
   }, [userLocation])
@@ -156,29 +156,27 @@ function App() {
     })
   }, [userLocation])
 
-  const handleSelectPlace = useCallback(async (place, preference = 'fastest') => {
-    if (!place) return
-    setSelectedPlace(place)
-    setFlyToLocation({ lat: place.lat, lng: place.lng, zoom: 15, id: place.id })
-    await runRouteCalculation({ toLat: place.lat, toLng: place.lng, preference })
-  }, [runRouteCalculation])
+  const handleSelectPlace = useCallback((place) => {
+    const selection = createPlacePopupSelection(place)
+    if (!selection) return
+    setSelectedStationId(null)
+    setSelectedPlace(selection.selectedPlace)
+    setFlyToLocation(selection.flyToLocation)
+  }, [])
 
   const handleSearchSelect = useCallback((location) => {
+    const searchPlace = createSearchPlace(location)
+    if (!searchPlace) return
+    const selection = createPlacePopupSelection(searchPlace)
     const pin = {
-      id: `search-${location.id || Date.now()}`,
-      label: location.name || location.label || 'Điểm đã tìm',
-      lat: location.lat,
-      lng: location.lng,
+      id: searchPlace.id,
+      label: searchPlace.name,
+      lat: searchPlace.lat,
+      lng: searchPlace.lng,
     }
-    setFlyToLocation({ lat: location.lat, lng: location.lng, zoom: 15, id: pin.id })
-    setSelectedPlace({
-      id: pin.id,
-      name: pin.label,
-      type: 'search',
-      lat: location.lat,
-      lng: location.lng,
-      description_vi: 'Địa điểm được chọn từ thanh tìm kiếm.',
-    })
+    setSelectedStationId(null)
+    setFlyToLocation(selection.flyToLocation)
+    setSelectedPlace(selection.selectedPlace)
     setUserPins((currentPins) => {
       const withoutSamePin = currentPins.filter((item) => item.id !== pin.id)
       return savePins([...withoutSamePin, pin].slice(-12))
@@ -192,6 +190,11 @@ function App() {
     const result = await runRouteCalculation({ toLat: target.lat, toLng: target.lng, preference })
     return result.stale ? [] : result.routes
   }, [places, runRouteCalculation, selectedPlace])
+
+  const handleRouteToPlace = useCallback(async (place = selectedPlace) => {
+    if (!place) return []
+    return drawRoutes(place, 'coolest')
+  }, [drawRoutes, selectedPlace])
 
   const navigateMap = useCallback(async ({ placeName, lat, lng, preference } = {}) => {
     const normalized = placeName?.trim().toLowerCase()
@@ -304,6 +307,8 @@ function App() {
           places={places}
           selectedPlace={selectedPlace}
           onSelectPlace={handleSelectPlace}
+          onRouteToPlace={handleRouteToPlace}
+          onClosePlacePopup={() => setSelectedPlace(null)}
           userLocation={userLocation}
           userPins={userPins}
           onAddPin={addPin}

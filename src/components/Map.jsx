@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import Popup from './Popup'
+import PlacePopup from './PlacePopup'
 import Legend from './Legend'
 import { getRouteLayerSummary, syncRouteLayer } from './mapRouteLayer.js'
 import './Map.css'
@@ -129,6 +130,14 @@ function publishRouteDebugHandle(mapRef, routesRef) {
   }
 }
 
+function clampPopupPosition(point) {
+  if (typeof window === 'undefined') return point
+  return {
+    x: Math.min(Math.max(point.x, 174), window.innerWidth - 174),
+    y: Math.min(Math.max(point.y, 176), window.innerHeight - 28),
+  }
+}
+
 function Map({
   stations,
   selectedStationId,
@@ -138,6 +147,8 @@ function Map({
   places = [],
   selectedPlace = null,
   onSelectPlace,
+  onRouteToPlace,
+  onClosePlacePopup,
   userLocation = null,
   userPins = [],
   onAddPin,
@@ -152,6 +163,8 @@ function Map({
   const placesRef = useRef(places)
   const selectedPlaceRef = useRef(selectedPlace)
   const onSelectPlaceRef = useRef(onSelectPlace)
+  const onRouteToPlaceRef = useRef(onRouteToPlace)
+  const onClosePlacePopupRef = useRef(onClosePlacePopup)
   const userLocationRef = useRef(userLocation)
   const userPinsRef = useRef(userPins)
   const onAddPinRef = useRef(onAddPin)
@@ -165,6 +178,7 @@ function Map({
   const pulseFrameRef = useRef(null)
   const onSelectStationRef = useRef(onSelectStation)
   const [popupPosition, setPopupPosition] = useState(null)
+  const [placePopupPosition, setPlacePopupPosition] = useState(null)
   const selectedStation = useMemo(
     () => stations.find((station) => station.id === selectedStationId) ?? null,
     [stations, selectedStationId],
@@ -194,6 +208,14 @@ function Map({
   useEffect(() => {
     onSelectPlaceRef.current = onSelectPlace
   }, [onSelectPlace])
+
+  useEffect(() => {
+    onRouteToPlaceRef.current = onRouteToPlace
+  }, [onRouteToPlace])
+
+  useEffect(() => {
+    onClosePlacePopupRef.current = onClosePlacePopup
+  }, [onClosePlacePopup])
 
   useEffect(() => {
     userLocationRef.current = userLocation
@@ -395,6 +417,9 @@ function Map({
         const id = feature?.properties?.id
         const place = placesRef.current.find((item) => String(item.id) === String(id))
         if (!place) return
+        const point = map.project([place.lng, place.lat])
+        onSelectStationRef.current?.(null)
+        setPlacePopupPosition(clampPopupPosition(point))
         onSelectPlaceRef.current?.(place)
       })
 
@@ -413,8 +438,9 @@ function Map({
         const station = stationsRef.current.find((item) => item.id === id)
         if (!station) return
         const point = map.project([station.lng, station.lat])
+        onClosePlacePopupRef.current?.()
         onSelectStationRef.current(id)
-        setPopupPosition({ x: point.x, y: point.y })
+        setPopupPosition(clampPopupPosition(point))
       })
 
       map.on('contextmenu', (event) => {
@@ -535,11 +561,39 @@ function Map({
 
   useEffect(() => {
     const map = mapRef.current
+    if (!map || !selectedPlace) {
+      setPlacePopupPosition(null)
+      return undefined
+    }
+
+    const updatePlacePopupPosition = () => {
+      const point = map.project([Number(selectedPlace.lng), Number(selectedPlace.lat)])
+      setPlacePopupPosition(clampPopupPosition(point))
+    }
+
+    updatePlacePopupPosition()
+    map.on('move', updatePlacePopupPosition)
+    map.on('zoom', updatePlacePopupPosition)
+    map.on('pitch', updatePlacePopupPosition)
+    map.on('rotate', updatePlacePopupPosition)
+    map.on('resize', updatePlacePopupPosition)
+
+    return () => {
+      map.off('move', updatePlacePopupPosition)
+      map.off('zoom', updatePlacePopupPosition)
+      map.off('pitch', updatePlacePopupPosition)
+      map.off('rotate', updatePlacePopupPosition)
+      map.off('resize', updatePlacePopupPosition)
+    }
+  }, [selectedPlace, selectedPlace?.lat, selectedPlace?.lng])
+
+  useEffect(() => {
+    const map = mapRef.current
     if (!map || !selectedStation) return undefined
 
     const updatePopupPosition = () => {
       const point = map.project([selectedStation.lng, selectedStation.lat])
-      setPopupPosition({ x: point.x, y: point.y })
+      setPopupPosition(clampPopupPosition(point))
     }
 
     updatePopupPosition()
@@ -564,7 +618,7 @@ function Map({
     if (!map || !station) return
 
     const point = map.project([station.lng, station.lat])
-    setPopupPosition({ x: point.x, y: point.y })
+    setPopupPosition(clampPopupPosition(point))
   }, [selectedStationId, stations])
 
   return (
@@ -574,6 +628,14 @@ function Map({
       <div className="scanline" />
       {selectedStation && popupPosition && (
         <Popup station={selectedStation} position={popupPosition} onClose={() => onSelectStation(null)} />
+      )}
+      {!selectedStation && selectedPlace && placePopupPosition && (
+        <PlacePopup
+          place={selectedPlace}
+          position={placePopupPosition}
+          onClose={() => onClosePlacePopupRef.current?.()}
+          onRoute={(place) => onRouteToPlaceRef.current?.(place)}
+        />
       )}
       <Legend />
     </section>
