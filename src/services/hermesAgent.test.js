@@ -299,7 +299,7 @@ test('sendHermesMessage includes fixed location and curated HCMC place metadata 
     ];
 
     const reply = await sendHermesMessage(
-      'Gợi ý công viên gần đây',
+      'Tóm tắt ngữ cảnh app hiện tại',
       [],
       {
         places,
@@ -317,6 +317,166 @@ test('sendHermesMessage includes fixed location and curated HCMC place metadata 
     assert.match(systemPrompt, /Quận 1/);
     assert.match(systemPrompt, /Quận 3/);
     assert.match(systemPrompt, /description_vi|Công viên nhiều bóng mát/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('multi-turn recommendation uses fixed location and curated place context without route calls', async () => {
+  const originalFetch = globalThis.fetch;
+  let callbackCount = 0;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic recommendation flow');
+  };
+
+  const places = [
+    { ...DESTINATION_A, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'đi bộ', 'yên'], description_vi: 'Công viên nhiều bóng mát, hợp đi dạo nhẹ.' },
+    { ...DESTINATION_B, type: 'park', district: 'Quận 3', tags: ['trung tâm', 'rợp cây'], description_vi: 'Mảng xanh trung tâm.' },
+    { id: 'okkio-dinh-tien-hoang', name: 'Okkio Đinh Tiên Hoàng', type: 'cafe', district: 'Quận 3', lat: 10.7868, lng: 106.6960, tags: ['specialty', 'cây xanh', 'yên'], description_vi: 'Không gian nhỏ gần các đường nhiều bóng cây, hợp nghỉ chân sau khi đi bộ.' },
+    { id: 'the-workshop', name: 'The Workshop Coffee', type: 'cafe', district: 'Quận 1', lat: 10.7750, lng: 106.7043, tags: ['specialty', 'làm việc', 'trong nhà'], description_vi: 'Cà phê specialty trong nhà, hợp trú nắng và làm việc nhanh ở trung tâm.' },
+  ];
+
+  try {
+    const reply = await sendHermesMessage(
+      'Có cà phê hoặc chỗ đi dạo nhẹ thì càng tốt, đừng xa quá',
+      [
+        { role: 'user', content: 'Mình muốn chỗ xanh, yên quanh đây' },
+        { role: 'assistant', content: 'Bạn muốn nghiêng về cà phê hay công viên?' },
+      ],
+      {
+        places,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+        mapCenter: [106.7009, 10.7769],
+      },
+      {
+        async get_route() {
+          callbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+      },
+    );
+
+    assert.equal(callbackCount, 0);
+    assert.match(reply, /10\.7769,106\.7009/);
+    assert.match(reply, /1\.\s+\*\*.+\*\*/);
+    assert.match(reply, /2\.\s+\*\*.+\*\*/);
+    assert.match(reply, /Okkio Đinh Tiên Hoàng|The Workshop Coffee|Công viên/);
+    assert.match(reply, /xanh|mát|yên|cà phê|đi dạo/i);
+    assert.match(reply, /mới vẽ tuyến/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('confirmation of Agent recommendation routes from fixed origin to selected suggestion', async () => {
+  const originalFetch = globalThis.fetch;
+  let callbackArgs = null;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic confirmation flow');
+  };
+
+  const places = [
+    { ...DESTINATION_A, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'đi bộ', 'yên'], description_vi: 'Công viên nhiều bóng mát, hợp đi dạo nhẹ.' },
+    { ...DESTINATION_B, type: 'park', district: 'Quận 3', tags: ['trung tâm', 'rợp cây'], description_vi: 'Mảng xanh trung tâm.' },
+    { id: 'okkio-dinh-tien-hoang', name: 'Okkio Đinh Tiên Hoàng', type: 'cafe', district: 'Quận 3', lat: 10.7868, lng: 106.6960, tags: ['specialty', 'cây xanh', 'yên'], description_vi: 'Không gian nhỏ gần các đường nhiều bóng cây, hợp nghỉ chân sau khi đi bộ.' },
+  ];
+
+  try {
+    const recommendation = await sendHermesMessage(
+      'Gợi ý chỗ xanh yên gần tôi để đi bộ nhẹ',
+      [],
+      {
+        places,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {},
+    );
+    const selectedName = recommendation.match(/1\.\s+\*\*([^*]+)\*\*/)?.[1];
+    const selectedPlace = places.find((place) => place.name === selectedName);
+    assert.ok(selectedPlace);
+
+    const reply = await sendHermesMessage(
+      'đi gợi ý 1',
+      [
+        { role: 'user', content: 'Gợi ý chỗ xanh yên gần tôi để đi bộ nhẹ' },
+        { role: 'assistant', content: recommendation },
+      ],
+      {
+        places,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {
+        async get_route(args) {
+          callbackArgs = args;
+          assert.equal(args.placeName, selectedPlace.name);
+          assert.equal(args.fromLat, 10.7769);
+          assert.equal(args.fromLng, 106.7009);
+          assert.equal(args.toLat, selectedPlace.lat);
+          assert.equal(args.toLng, selectedPlace.lng);
+          assert.equal(args.preference, 'coolest');
+          return { routes: [routeFor(selectedPlace)], selectedPlace, preference: args.preference };
+        },
+      },
+    );
+
+    assert.ok(callbackArgs);
+    assert.match(reply, new RegExp(selectedPlace.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(reply, /Bản đồ đã cập nhật tuyến này/);
+    assert.match(reply, /mát/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('follow-up preference mentioning đi dạo does not confirm or draw a route', async () => {
+  const originalFetch = globalThis.fetch;
+  let callbackCount = 0;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic recommendation follow-up');
+  };
+
+  const places = [
+    { ...DESTINATION_A, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'đi bộ', 'yên'], description_vi: 'Công viên nhiều bóng mát, hợp đi dạo nhẹ.' },
+    { ...DESTINATION_B, type: 'park', district: 'Quận 3', tags: ['trung tâm', 'rợp cây'], description_vi: 'Mảng xanh trung tâm.' },
+    { id: 'okkio-dinh-tien-hoang', name: 'Okkio Đinh Tiên Hoàng', type: 'cafe', district: 'Quận 3', lat: 10.7868, lng: 106.6960, tags: ['specialty', 'cây xanh', 'yên'], description_vi: 'Không gian nhỏ gần các đường nhiều bóng cây, hợp nghỉ chân sau khi đi bộ.' },
+  ];
+
+  try {
+    const firstRecommendation = await sendHermesMessage(
+      'Mình muốn chỗ xanh, yên quanh đây',
+      [],
+      {
+        places,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {},
+    );
+
+    const followUp = await sendHermesMessage(
+      'Có cà phê hoặc đi dạo nhẹ, đừng xa quá',
+      [
+        { role: 'user', content: 'Mình muốn chỗ xanh, yên quanh đây' },
+        { role: 'assistant', content: firstRecommendation },
+      ],
+      {
+        places,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {
+        async get_route() {
+          callbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+      },
+    );
+
+    assert.equal(callbackCount, 0);
+    assert.match(followUp, /1\.\s+\*\*.+\*\*/);
+    assert.match(followUp, /2\.\s+\*\*.+\*\*/);
+    assert.doesNotMatch(followUp, /Bản đồ đã cập nhật tuyến này/);
   } finally {
     globalThis.fetch = originalFetch;
   }
