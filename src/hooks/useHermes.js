@@ -39,7 +39,7 @@ export function useHermes(context, onToolAction, personaMode = 'chill') {
     try {
       const compacted = await compactIfNeeded(next);
       if (compacted !== next) setMessages(compacted);
-      const reply = await sendHermesMessage(trimmed, compacted.slice(0, -1), context, { onToolAction }, personaMode);
+      const reply = await sendHermesMessage(trimmed, compacted.slice(0, -1), context, createHermesCallbackDispatch(onToolAction), personaMode);
       const withReply = [...compacted, { role: 'assistant', content: reply }];
       setMessages(await compactIfNeeded(withReply));
     } finally {
@@ -56,4 +56,10 @@ export function useHermes(context, onToolAction, personaMode = 'chill') {
   }, []);
 
   return { messages, sendMessage, isLoading, tokenEstimate, updateInitialGreeting };
+}
+
+export function createHermesCallbackDispatch(onToolAction) {
+  if (typeof onToolAction === 'function') return { onToolAction };
+  if (onToolAction && typeof onToolAction === 'object') return onToolAction;
+  return {};
 }

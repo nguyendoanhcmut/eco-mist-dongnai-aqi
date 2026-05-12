@@ -177,6 +177,78 @@ function parseToolArgs(rawArgs) {
   }
 }
 
+function normalizeSearchText(value = '') {
+  return String(value)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
+}
+
+function isRouteIntent(message = '') {
+  const normalized = normalizeSearchText(message);
+  return [
+    'tim duong',
+    'chi duong',
+    'dan duong',
+    'duong di',
+    'directions',
+    'direction',
+    'route',
+  ].some((keyword) => normalized.includes(keyword));
+}
+
+function routePreferenceFromMessage(message = '') {
+  const normalized = normalizeSearchText(message);
+  if (['mat', 'thoang', 'cool', 'green', 'xanh'].some((keyword) => normalized.includes(keyword))) return 'coolest';
+  return 'fastest';
+}
+
+function findPlaceMention(message = '', context = {}) {
+  const normalized = normalizeSearchText(message);
+  return (context.places || [])
+    .filter((place) => place?.name)
+    .sort((first, second) => String(second.name).length - String(first.name).length)
+    .find((place) => normalized.includes(normalizeSearchText(place.name))) || null;
+}
+
+function formatLocalRouteReply(routeResult = {}, fallbackPlace = null, preference = 'fastest') {
+  const route = routeResult.routes?.[0];
+  if (!route) return null;
+
+  const destinationName = routeResult.selectedPlace?.name || fallbackPlace?.name || 'điểm đến';
+  const preferenceLabel = preference === 'coolest' ? 'mát' : 'nhanh';
+  const distance = route.distanceText || `${Math.round((route.distance || 0) / 100) / 10} km`;
+  const duration = route.durationText || `${Math.round((route.duration || 0) / 60)} phút`;
+  const comfort = Number.isFinite(Number(route.comfortScore))
+    ? ` Độ dễ chịu ${Math.round(route.comfortScore)}/100${route.comfortLabel ? ` (${route.comfortLabel})` : ''}.`
+    : '';
+
+  return `Đã tính tuyến ${preferenceLabel} tới ${destinationName}: ${distance}, khoảng ${duration}.${comfort} Bản đồ đã cập nhật tuyến này.`;
+}
+
+async function tryLocalRouteDispatch(userMessage, callbacks = {}, context = {}) {
+  if (!isRouteIntent(userMessage)) return null;
+
+  const place = findPlaceMention(userMessage, context);
+  if (!place) return null;
+
+  const preference = routePreferenceFromMessage(userMessage);
+  const args = {
+    placeName: place?.name,
+    toLat: place?.lat,
+    toLng: place?.lng,
+    preference,
+  };
+
+  const toolResult = await executeToolCall('get_route', args, callbacks, context);
+  const routeResult = toolResult?.result;
+  if (!routeResult?.routes?.length) return null;
+
+  return formatLocalRouteReply(routeResult, place, preference);
+}
+
 async function callAppTool(callbacks = {}, toolName, args) {
   if (typeof callbacks.onToolAction === 'function') return callbacks.onToolAction(toolName, args);
   if (typeof callbacks[toolName] === 'function') return callbacks[toolName](args);
@@ -251,6 +323,13 @@ export async function compactHermesHistory(history = []) {
 }
 
 export async function sendHermesMessage(userMessage, history = [], context = {}, callbacks = {}, personaMode = 'chill') {
+  try {
+    const directRouteReply = await tryLocalRouteDispatch(userMessage, callbacks, context);
+    if (directRouteReply) return directRouteReply;
+  } catch {
+    // If deterministic route dispatch fails, continue to Hermes and preserve normal error handling.
+  }
+
   const messages = [
     { role: 'system', content: buildSystemPrompt(context, personaMode) },
     ...normalizeHistory(history),
@@ -292,6 +371,13 @@ export async function sendHermesMessage(userMessage, history = [], context = {},
 
     return 'Hermes chưa chốt được câu trả lời sau khi gọi tool. Thử lại giúp tôi nhé.';
   } catch (error) {
+    try {
+      const localRouteReply = await tryLocalRouteDispatch(userMessage, callbacks, context);
+      if (localRouteReply) return localRouteReply;
+    } catch {
+      // Preserve the original CLIProxy failure message if local route recovery also fails.
+    }
+
     const weather = context.weather ? `AQI ${context.weather.aqi}, ${context.weather.temp}°C` : 'chưa có dữ liệu thời tiết live';
     return `CLIProxy đang ngủ quên: ${error.message}. Dữ liệu hiện có: ${weather}. Hỏi lại sau một nhịp nhé.`;
   }
