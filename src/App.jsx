@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Map from './components/Map'
 import Dashboard from './components/Dashboard'
 import AgentChat from './components/AgentChat'
@@ -6,6 +6,7 @@ import SearchBar from './components/SearchBar'
 import { fetchAqi } from './api/fetchAqi'
 import { stations } from './data/stations'
 import { searchPlaces } from './services/placesService.js'
+import { createLatestRouteRunner } from './services/latestRouteRunner.js'
 import { getAlternativeRoutes } from './services/routeService.js'
 import { getWeather } from './services/weatherService.js'
 import { HCM_PLACES } from './data/hcmPlaces.js'
@@ -28,6 +29,7 @@ function routePreferenceFromArgs(args = {}) {
 }
 
 function App() {
+  const routeRunnerRef = useRef(createLatestRouteRunner())
   const [liveAqi, setLiveAqi] = useState({})
   const [, setApiStatus] = useState('loading')
   const [isFetching, setIsFetching] = useState(true)
@@ -137,13 +139,28 @@ function App() {
 
 
 
+  const runRouteCalculation = useCallback(async ({
+    toLat,
+    toLng,
+    fromLat = userLocation.lat,
+    fromLng = userLocation.lng,
+    preference = 'fastest',
+  }) => {
+    return routeRunnerRef.current.run({
+      loadRoutes: async () => {
+        const nextRoutes = await getAlternativeRoutes(toLat, toLng, fromLat, fromLng, preference)
+        return nextRoutes.slice(0, 1)
+      },
+      commitRoutes: (singleRoute) => setRoutes(singleRoute),
+    })
+  }, [userLocation])
+
   const handleSelectPlace = useCallback(async (place, preference = 'fastest') => {
     if (!place) return
     setSelectedPlace(place)
     setFlyToLocation({ lat: place.lat, lng: place.lng, zoom: 15, id: place.id })
-    const nextRoutes = await getAlternativeRoutes(place.lat, place.lng, userLocation.lat, userLocation.lng, preference)
-    setRoutes(nextRoutes.slice(0, 1))
-  }, [userLocation])
+    await runRouteCalculation({ toLat: place.lat, toLng: place.lng, preference })
+  }, [runRouteCalculation])
 
   const handleSearchSelect = useCallback((location) => {
     const pin = {
@@ -171,11 +188,9 @@ function App() {
     const target = place || places[0]
     if (!target) return []
     setSelectedPlace(target)
-    const nextRoutes = await getAlternativeRoutes(target.lat, target.lng, userLocation.lat, userLocation.lng, preference)
-    const singleRoute = nextRoutes.slice(0, 1)
-    setRoutes(singleRoute)
-    return singleRoute
-  }, [places, selectedPlace, userLocation])
+    const result = await runRouteCalculation({ toLat: target.lat, toLng: target.lng, preference })
+    return result.stale ? [] : result.routes
+  }, [places, runRouteCalculation, selectedPlace])
 
   const navigateMap = useCallback(async ({ placeName, lat, lng, preference } = {}) => {
     const normalized = placeName?.trim().toLowerCase()
@@ -190,7 +205,7 @@ function App() {
       return { selectedPlace: match, routes: nextRoutes }
     }
 
-    if (lat && lng) {
+    if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
       const manualPlace = { id: `agent-${lat}-${lng}`, name: placeName || 'Điểm Map Mát chọn', type: 'restaurant', lat, lng, description_vi: 'Điểm được chọn từ cuộc trò chuyện.' }
       setSelectedPlace(manualPlace)
       setFlyToLocation({ lat: manualPlace.lat, lng: manualPlace.lng, zoom: 15, id: manualPlace.id })
@@ -214,13 +229,18 @@ function App() {
       const target = args.placeName
         ? places.find((place) => place.name.toLowerCase().includes(args.placeName.toLowerCase()))
         : selectedPlace
-      const toLat = args.toLat || target?.lat
-      const toLng = args.toLng || target?.lng
-      if (!toLat || !toLng) return { ok: false, error: 'Chưa có điểm đến để tính đường.' }
+      const toLat = args.toLat ?? target?.lat
+      const toLng = args.toLng ?? target?.lng
+      if (!Number.isFinite(Number(toLat)) || !Number.isFinite(Number(toLng))) return { ok: false, error: 'Chưa có điểm đến để tính đường.' }
       const preference = routePreferenceFromArgs(args)
-      const nextRoutes = await getAlternativeRoutes(toLat, toLng, args.fromLat || userLocation.lat, args.fromLng || userLocation.lng, preference)
-      const singleRoute = nextRoutes.slice(0, 1)
-      setRoutes(singleRoute)
+      const result = await runRouteCalculation({
+        toLat,
+        toLng,
+        fromLat: args.fromLat ?? userLocation.lat,
+        fromLng: args.fromLng ?? userLocation.lng,
+        preference,
+      })
+      const singleRoute = result.stale ? [] : result.routes
       if (target) {
         setSelectedPlace(target)
         setFlyToLocation({ lat: toLat, lng: toLng, zoom: 15, id: target.id })
@@ -245,7 +265,7 @@ function App() {
       setUserMemory(nextMemory)
       return { ok: true, memory: nextMemory }
     },
-  }), [navigateMap, places, selectedPlace, userMemory, userLocation])
+  }), [navigateMap, places, runRouteCalculation, selectedPlace, userMemory, userLocation])
 
   const appContext = useMemo(() => ({
     places,

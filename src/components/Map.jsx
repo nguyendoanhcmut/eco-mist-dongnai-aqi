@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import Popup from './Popup'
 import Legend from './Legend'
+import { getRouteLayerSummary, syncRouteLayer } from './mapRouteLayer.js'
 import './Map.css'
 
 const STATUS_COLORS = {
@@ -90,6 +91,41 @@ function toGeoJson(stations) {
         radius: 4.5,
       },
     })),
+  }
+}
+
+function publishRouteDebugHandle(mapRef, routesRef) {
+  if (typeof window === 'undefined') return
+
+  window.__MAPMAT_ROUTE_DEBUG__ = {
+    getSummary() {
+      return getRouteLayerSummary(mapRef.current)
+    },
+    getActiveRoute() {
+      const route = routesRef.current?.[0]
+      if (!route?.geometry?.coordinates?.length) return null
+      return {
+        id: route.id,
+        label: route.label,
+        source: route.source,
+        geometryType: route.geometry.type,
+        coordinateCount: route.geometry.coordinates.length,
+        firstCoordinate: route.geometry.coordinates[0],
+        lastCoordinate: route.geometry.coordinates.at(-1),
+      }
+    },
+    projectLngLat(lng, lat) {
+      const map = mapRef.current
+      if (!map) return null
+      const point = map.project([Number(lng), Number(lat)])
+      const rect = map.getCanvas().getBoundingClientRect()
+      return {
+        x: rect.left + point.x,
+        y: rect.top + point.y,
+        containerX: point.x,
+        containerY: point.y,
+      }
+    },
   }
 }
 
@@ -343,28 +379,8 @@ function Map({
         },
       })
 
-      const initialRoute = routesRef.current?.[0]
-      if (initialRoute?.geometry?.coordinates) {
-        map.addSource('route-best', {
-          type: 'geojson',
-          data: { type: 'Feature', geometry: initialRoute.geometry, properties: {} },
-        })
-        map.addLayer({
-          id: 'route-best',
-          type: 'line',
-          source: 'route-best',
-          layout: {
-            'line-cap': 'round',
-            'line-join': 'round',
-          },
-          paint: {
-            'line-color': '#c5a55a',
-            'line-width': 6,
-            'line-opacity': 0.9,
-            'line-blur': 0.2,
-          },
-        })
-      }
+      syncRouteLayer(map, routesRef.current)
+      publishRouteDebugHandle(mapRef, routesRef)
 
       map.on('mouseenter', 'place-dots', () => {
         map.getCanvas().style.cursor = 'pointer'
@@ -445,6 +461,7 @@ function Map({
 
     return () => {
       if (pulseFrameRef.current) window.cancelAnimationFrame(pulseFrameRef.current)
+      if (typeof window !== 'undefined') delete window.__MAPMAT_ROUTE_DEBUG__
       map.remove()
       mapRef.current = null
     }
@@ -482,44 +499,27 @@ function Map({
 
   useEffect(() => {
     const map = mapRef.current
-    const route = routes[0]
-    if (!map || !map.loaded()) return undefined
+    if (!map) return undefined
 
-    const routeData = route?.geometry?.coordinates
-      ? { type: 'Feature', geometry: route.geometry, properties: {} }
-      : null
-
-    if (!routeData) {
-      if (map.getLayer('route-best')) map.removeLayer('route-best')
-      if (map.getSource('route-best')) map.removeSource('route-best')
-      return undefined
+    let disposed = false
+    const syncCurrentRoute = () => {
+      if (disposed) return false
+      const result = syncRouteLayer(map, routesRef.current)
+      publishRouteDebugHandle(mapRef, routesRef)
+      return result.status !== 'deferred'
     }
 
-    if (map.getSource('route-best')) {
-      map.getSource('route-best').setData(routeData)
-    } else {
-      map.addSource('route-best', { type: 'geojson', data: routeData })
-      map.addLayer({
-        id: 'route-best',
-        type: 'line',
-        source: 'route-best',
-        layout: {
-          'line-cap': 'round',
-          'line-join': 'round',
-        },
-        paint: {
-          'line-color': '#c5a55a',
-          'line-width': 6,
-          'line-opacity': 0.9,
-          'line-blur': 0.2,
-        },
-      })
-    }
+    if (syncCurrentRoute()) return undefined
+
+    map.once('load', syncCurrentRoute)
+    map.on('styledata', syncCurrentRoute)
+    map.on('idle', syncCurrentRoute)
 
     return () => {
-      if (!mapRef.current) return
-      if (map.getLayer('route-best')) map.removeLayer('route-best')
-      if (map.getSource('route-best')) map.removeSource('route-best')
+      disposed = true
+      map.off('load', syncCurrentRoute)
+      map.off('styledata', syncCurrentRoute)
+      map.off('idle', syncCurrentRoute)
     }
   }, [routes])
 
