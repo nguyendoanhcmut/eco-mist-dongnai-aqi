@@ -258,6 +258,20 @@ function withDetourRatio(route, baseline) {
   };
 }
 
+function createDetourBaseline(routes) {
+  return {
+    distance: Math.min(...routes.map((route) => route.distance)),
+    duration: Math.min(...routes.map((route) => route.duration))
+  };
+}
+
+function isWithinDetourGuard(route) {
+  return (
+    route.detourRatio.distance <= COOL_DETOUR_MAX_RATIO
+    && route.detourRatio.duration <= COOL_DETOUR_MAX_RATIO
+  );
+}
+
 function coolRankValue(route) {
   const environment = route.environment || DEFAULT_ENVIRONMENT;
   return (
@@ -291,34 +305,26 @@ function withCoolCandidateMetadata(route, index, baseline) {
   };
 }
 
-function pickCoolCandidateRoutes(routes) {
+function pickCoolCandidateRoutes(routes, baselineOverride) {
   const validRoutes = routes.filter(Boolean);
   if (!validRoutes.length) return [];
 
-  const baseline = {
-    distance: Math.min(...validRoutes.map((route) => route.distance)),
-    duration: Math.min(...validRoutes.map((route) => route.duration))
-  };
+  const baseline = baselineOverride || createDetourBaseline(validRoutes);
   const annotated = validRoutes.map((route) => withDetourRatio(route, baseline));
-  const withinDetour = annotated.filter((route) => (
-    route.detourRatio.distance <= COOL_DETOUR_MAX_RATIO
-    && route.detourRatio.duration <= COOL_DETOUR_MAX_RATIO
-  ));
-  const pool = withinDetour.length >= COOL_CANDIDATE_COUNT
-    ? withinDetour
-    : [...withinDetour, ...annotated.filter((route) => !withinDetour.includes(route))];
+  const withinDetour = annotated.filter(isWithinDetourGuard);
+  const pool = withinDetour.length ? withinDetour : annotated;
 
   return pool
     .sort((first, second) => {
-      const firstOutside = first.detourRatio.distance > COOL_DETOUR_MAX_RATIO || first.detourRatio.duration > COOL_DETOUR_MAX_RATIO;
-      const secondOutside = second.detourRatio.distance > COOL_DETOUR_MAX_RATIO || second.detourRatio.duration > COOL_DETOUR_MAX_RATIO;
+      const firstOutside = !isWithinDetourGuard(first);
+      const secondOutside = !isWithinDetourGuard(second);
       return Number(firstOutside) - Number(secondOutside) || compareCoolRoutes(first, second);
     })
     .slice(0, COOL_CANDIDATE_COUNT)
     .map((route, index) => withCoolCandidateMetadata(route, index, baseline));
 }
 
-async function fallbackRoutes(toLat, toLng, preference = 'fastest', fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng, { deadline, candidateMode } = {}) {
+async function buildFallbackRoutePool(toLat, toLng, fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng, { deadline } = {}) {
   const from = normalizePoint(fromLat, fromLng, USER_LOCATION);
   const to = normalizePoint(toLat, toLng, HCM_CENTER);
   const routes = [
@@ -326,7 +332,25 @@ async function fallbackRoutes(toLat, toLng, preference = 'fastest', fromLat = US
     createFallbackRoute('coolest', 'Tuyến mát', from, to, 'coolest', 1.28),
     createFallbackRoute('coolest-alt', 'Tuyến xanh', from, to, 'coolest', 1.33, 1)
   ];
-  const enriched = await Promise.all(routes.map((route) => enrichComfort(route, { deadline })));
+  return Promise.all(routes.map((route) => enrichComfort(route, { deadline })));
+}
+
+function boundFallbackRouteToBaseline(route, baseline) {
+  const maxDistance = Math.floor(Math.max(1, baseline.distance) * COOL_DETOUR_MAX_RATIO);
+  const maxDuration = Math.floor(Math.max(1, baseline.duration) * COOL_DETOUR_MAX_RATIO);
+  const distance = Math.min(route.distance, maxDistance);
+  const duration = Math.min(route.duration, maxDuration);
+  return {
+    ...route,
+    distance,
+    duration,
+    distanceText: formatDistance(distance),
+    durationText: formatDuration(duration)
+  };
+}
+
+async function fallbackRoutes(toLat, toLng, preference = 'fastest', fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng, { deadline, candidateMode } = {}) {
+  const enriched = await buildFallbackRoutePool(toLat, toLng, fromLat, fromLng, { deadline });
   if (candidateMode === 'cool') return pickCoolCandidateRoutes(enriched);
   return [pickOptimalRoute(enriched, preference)];
 }
@@ -417,10 +441,14 @@ export async function getAlternativeRoutes(toLat = HCM_CENTER.lat, toLng = HCM_C
     if (!normalized.length) throw new Error('OSRM trả về hình học tuyến không dùng được');
     const enriched = await Promise.all(normalized.map((route) => enrichComfort(route, { deadline })));
     if (candidateMode === 'cool') {
-      const candidates = pickCoolCandidateRoutes(enriched);
+      const baseline = createDetourBaseline(enriched);
+      const candidates = pickCoolCandidateRoutes(enriched, baseline);
       if (candidates.length >= COOL_CANDIDATE_COUNT) return candidates;
-      const fallbackCandidates = await fallbackRoutes(to.lat, to.lng, 'coolest', from.lat, from.lng, { deadline, candidateMode });
-      return [...candidates, ...fallbackCandidates].slice(0, COOL_CANDIDATE_COUNT);
+      const fallbackPool = await buildFallbackRoutePool(to.lat, to.lng, from.lat, from.lng, { deadline });
+      const boundedFallbackPool = fallbackPool.map((route) => boundFallbackRouteToBaseline(route, baseline));
+      const filledCandidates = pickCoolCandidateRoutes([...enriched, ...boundedFallbackPool], baseline);
+      if (filledCandidates.length >= COOL_CANDIDATE_COUNT) return filledCandidates;
+      return candidates;
     }
     const optimal = pickOptimalRoute(enriched, preference);
     return optimal ? [optimal] : fallbackRoutes(to.lat, to.lng, preference, from.lat, from.lng, { deadline });

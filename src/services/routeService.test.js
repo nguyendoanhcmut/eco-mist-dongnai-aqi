@@ -278,6 +278,53 @@ test('popup cool candidate mode demotes excessive green detours behind bounded o
   }
 });
 
+test('popup cool candidate mode fills second slot with bounded fallback before over-budget OSRM detour', async () => {
+  const shortPolluted = [[ORIGIN.lng, ORIGIN.lat], [106.704, 10.779], [DESTINATION.lng, DESTINATION.lat]];
+  const excessiveGreen = [[ORIGIN.lng, ORIGIN.lat], [106.739, 10.809], [DESTINATION.lng, DESTINATION.lat]];
+  const restoreFetch = installFetch(async (url, options) => {
+    const href = String(url);
+    const body = String(options?.body || '');
+    if (href.includes('/route/v1/driving/')) {
+      return osrmResponse([
+        osrmRoute({ coordinates: shortPolluted, duration: 700, distance: 2400 }),
+        osrmRoute({ coordinates: excessiveGreen, duration: 1400, distance: 4500 }),
+      ]);
+    }
+    const isExcessiveGreen = href.includes('latitude=10.809') || href.includes('longitude=106.739');
+    if (href.includes('air-quality-api.open-meteo.com')) {
+      if (isExcessiveGreen) return weatherResponse({ aqi: 5, pm25: 1, pm10: 3, uv: 1, temp: 25 }).air;
+      return weatherResponse({ aqi: 148, pm25: 48, pm10: 88, uv: 8, temp: 34 }).air;
+    }
+    if (href.includes('api.open-meteo.com')) {
+      if (isExcessiveGreen) return weatherResponse({ aqi: 5, pm25: 1, pm10: 3, uv: 1, temp: 25 }).weather;
+      return weatherResponse({ aqi: 148, pm25: 48, pm10: 88, uv: 8, temp: 34 }).weather;
+    }
+    if (body.includes('10.809') || body.includes('106.739')) {
+      return jsonResponse({ elements: Array.from({ length: 10 }, () => ({ type: 'count' })) });
+    }
+    return jsonResponse({ elements: [] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(
+      DESTINATION.lat,
+      DESTINATION.lng,
+      ORIGIN.lat,
+      ORIGIN.lng,
+      'coolest',
+      { candidateMode: 'cool' },
+    );
+
+    assert.equal(routes.length, 2);
+    routes.forEach((route) => assertDrawableRoute(route));
+    assert.equal(routes.some((route) => route.source === 'fallback'), true);
+    assert.equal(routes.some((route) => JSON.stringify(route.geometry.coordinates) === JSON.stringify(excessiveGreen)), false);
+    assert.equal(routes.every((route) => route.detourRatio.distance <= 1.35 && route.detourRatio.duration <= 1.35), true);
+  } finally {
+    restoreFetch();
+  }
+});
+
 test('OSRM failures, empty routes, timeouts, and malformed geometry return drawable fallback routes', async () => {
   const cases = [
     ['non-OK response', async () => jsonResponse({ message: 'nope' }, { ok: false, status: 503 })],
