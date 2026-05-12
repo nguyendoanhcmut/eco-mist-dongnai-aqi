@@ -1,6 +1,7 @@
 import { API_CONFIG, USER_LOCATION } from '../config.js';
 import { getEnvironmentAlongRoute } from './weatherService.js';
 import { getGreenScore } from './greenScoreService.js';
+import { normalizeRoutePreference } from './routeContract.js';
 
 function formatDistance(meters) { return `${(meters / 1000).toFixed(1)} km`; }
 function formatDuration(seconds) { return `${Math.round(seconds / 60)} phút`; }
@@ -23,12 +24,6 @@ function comfortLabel(score) {
   if (score >= 65) return 'Dễ chịu';
   if (score >= 45) return 'Tạm ổn';
   return 'Nên cân nhắc';
-}
-
-function normalizePreference(preference = 'fastest') {
-  const value = String(preference || '').toLowerCase();
-  if (['cool', 'coolest', 'comfort', 'comfortable', 'mat', 'mát', 'thoang', 'thoáng'].some((key) => value.includes(key))) return 'coolest';
-  return 'fastest';
 }
 
 function describeError(error) {
@@ -183,7 +178,7 @@ function interpolatePoint(from, to, ratio, offset = 0) {
 }
 
 function buildFallbackCoordinates(from, to, preference = 'fastest') {
-  if (normalizePreference(preference) === 'coolest') {
+  if (normalizeRoutePreference(preference) === 'coolest') {
     return [
       [from.lng, from.lat],
       interpolatePoint(from, to, 0.25, 0.0025),
@@ -253,7 +248,7 @@ async function fetchOsrmRoute(fromLat, fromLng, toLat, toLng, extra = '') {
 function pickOptimalRoute(routes, preference = 'fastest') {
   const validRoutes = routes.filter(Boolean);
   if (!validRoutes.length) return null;
-  if (normalizePreference(preference) === 'coolest') {
+  if (normalizeRoutePreference(preference) === 'coolest') {
     return [...validRoutes].sort((a, b) => (b.comfortScore - a.comfortScore) || (a.duration - b.duration))[0];
   }
   return [...validRoutes].sort((a, b) => (a.duration - b.duration) || (b.comfortScore - a.comfortScore))[0];

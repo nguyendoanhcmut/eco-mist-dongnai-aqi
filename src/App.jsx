@@ -11,6 +11,7 @@ import { getAlternativeRoutes } from './services/routeService.js'
 import { getWeather } from './services/weatherService.js'
 import { HCM_PLACES } from './data/hcmPlaces.js'
 import { getUserLocation, USER_LOCATION, HCM_CENTER } from './config.js'
+import { normalizeRoutePreference, normalizeRouteToolArgs } from './services/routeContract.js'
 
 const REFRESH_INTERVAL_MS = 180000
 const MEMORY_KEY = 'mapmat_memory'
@@ -20,12 +21,6 @@ function getAqiStatus(aqi) {
   if (aqi > 150) return 'unhealthy'
   if (aqi > 50) return 'moderate'
   return 'good'
-}
-
-function routePreferenceFromArgs(args = {}) {
-  const raw = `${args.preference || ''} ${args.priority || ''} ${args.mode || ''}`.toLowerCase()
-  if (raw.includes('mát') || raw.includes('mat') || raw.includes('cool') || raw.includes('thoáng') || raw.includes('thoang')) return 'coolest'
-  return 'fastest'
 }
 
 function App() {
@@ -146,9 +141,10 @@ function App() {
     fromLng = userLocation.lng,
     preference = 'fastest',
   }) => {
+    const routePreference = normalizeRoutePreference(preference)
     return routeRunnerRef.current.run({
       loadRoutes: async () => {
-        const nextRoutes = await getAlternativeRoutes(toLat, toLng, fromLat, fromLng, preference)
+        const nextRoutes = await getAlternativeRoutes(toLat, toLng, fromLat, fromLng, routePreference)
         return nextRoutes.slice(0, 1)
       },
       commitRoutes: (singleRoute) => setRoutes(singleRoute),
@@ -226,18 +222,19 @@ function App() {
       return result
     },
     async get_route(args = {}) {
+      const routeArgs = normalizeRouteToolArgs(args)
       const target = args.placeName
         ? places.find((place) => place.name.toLowerCase().includes(args.placeName.toLowerCase()))
         : selectedPlace
-      const toLat = args.toLat ?? target?.lat
-      const toLng = args.toLng ?? target?.lng
+      const toLat = routeArgs.toLat ?? target?.lat
+      const toLng = routeArgs.toLng ?? target?.lng
       if (!Number.isFinite(Number(toLat)) || !Number.isFinite(Number(toLng))) return { ok: false, error: 'Chưa có điểm đến để tính đường.' }
-      const preference = routePreferenceFromArgs(args)
+      const preference = routeArgs.preference
       const result = await runRouteCalculation({
         toLat,
         toLng,
-        fromLat: args.fromLat ?? userLocation.lat,
-        fromLng: args.fromLng ?? userLocation.lng,
+        fromLat: routeArgs.fromLat ?? userLocation.lat,
+        fromLng: routeArgs.fromLng ?? userLocation.lng,
         preference,
       })
       const singleRoute = result.stale ? [] : result.routes
@@ -248,7 +245,7 @@ function App() {
       return { routes: singleRoute, selectedPlace: target || null, preference }
     },
     async navigate_map(args = {}) {
-      return navigateMap({ ...args, preference: routePreferenceFromArgs(args) })
+      return navigateMap(normalizeRouteToolArgs(args))
     },
     async get_current_environment(args = {}) {
       const nextWeather = await getWeather(args.lat || userLocation.lat, args.lng || userLocation.lng)

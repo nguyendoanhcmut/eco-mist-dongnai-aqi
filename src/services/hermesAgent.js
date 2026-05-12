@@ -1,5 +1,6 @@
 import { API_CONFIG } from '../config.js';
 import { PROMPT_CHILL, PROMPT_MATDAY } from '../airdebtData.js';
+import { normalizeRoutePreference, normalizeRouteText, normalizeRouteToolArgs } from './routeContract.js';
 
 const MEMORY_KEY = 'mapmat_memory';
 const MAX_TOOL_ROUNDS = 3;
@@ -36,9 +37,9 @@ export const AGENT_TOOLS = [
           fromLng: { type: 'number' },
           toLat: { type: 'number' },
           toLng: { type: 'number' },
-          preference: { type: 'string', enum: ['fastest', 'coolest'], description: 'fastest for quickest route, coolest for the more comfortable route.' },
-          priority: { type: 'string', enum: ['fastest', 'coolest'], description: 'Alias for route preference.' },
-          mode: { type: 'string', enum: ['fastest', 'coolest'], description: 'Alias for route preference.' }
+          preference: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'], description: 'fastest for quickest route, coolest/cool/green/mát/thoáng for the more comfortable route.' },
+          priority: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'], description: 'Alias for route preference.' },
+          mode: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'], description: 'Alias for route preference.' }
         },
         required: []
       }
@@ -71,9 +72,9 @@ export const AGENT_TOOLS = [
           lat: { type: 'number' },
           lng: { type: 'number' },
           zoom: { type: 'number' },
-          preference: { type: 'string', enum: ['fastest', 'coolest'] },
-          priority: { type: 'string', enum: ['fastest', 'coolest'] },
-          mode: { type: 'string', enum: ['fastest', 'coolest'] }
+          preference: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'] },
+          priority: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'] },
+          mode: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'] }
         },
         required: []
       }
@@ -178,12 +179,7 @@ function parseToolArgs(rawArgs) {
 }
 
 function normalizeSearchText(value = '') {
-  return String(value)
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase();
+  return normalizeRouteText(value);
 }
 
 function isRouteIntent(message = '') {
@@ -200,9 +196,7 @@ function isRouteIntent(message = '') {
 }
 
 function routePreferenceFromMessage(message = '') {
-  const normalized = normalizeSearchText(message);
-  if (['mat', 'thoang', 'cool', 'green', 'xanh'].some((keyword) => normalized.includes(keyword))) return 'coolest';
-  return 'fastest';
+  return normalizeRoutePreference(normalizeSearchText(message));
 }
 
 function findPlaceMention(message = '', context = {}) {
@@ -235,12 +229,12 @@ async function tryLocalRouteDispatch(userMessage, callbacks = {}, context = {}) 
   if (!place) return null;
 
   const preference = routePreferenceFromMessage(userMessage);
-  const args = {
+  const args = normalizeRouteToolArgs({
     placeName: place?.name,
     toLat: place?.lat,
     toLng: place?.lng,
     preference,
-  };
+  });
 
   const toolResult = await executeToolCall('get_route', args, callbacks, context);
   const routeResult = toolResult?.result;
@@ -290,10 +284,11 @@ function fallbackToolResult(toolName, args, context = {}) {
 export async function executeToolCall(toolName, args = {}, callbacks = {}, context = {}) {
   if (toolName === 'remember_user_info') return writeUserMemory(args.information || args.fact || args.note);
 
-  const appResult = await callAppTool(callbacks, toolName, args);
+  const toolArgs = toolName === 'get_route' || toolName === 'navigate_map' ? normalizeRouteToolArgs(args) : args;
+  const appResult = await callAppTool(callbacks, toolName, toolArgs);
   if (appResult !== null && appResult !== undefined) return { ok: true, result: appResult };
 
-  return fallbackToolResult(toolName, args, context);
+  return fallbackToolResult(toolName, toolArgs, context);
 }
 
 async function requestChatCompletion(messages, options = {}) {
