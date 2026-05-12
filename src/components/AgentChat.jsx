@@ -99,7 +99,7 @@ function AgentChat({ appContext, toolCallbacks }) {
 
   useEffect(() => {
     if (!isScrolledUp || userIsNearBottom()) scrollToBottom('smooth')
-  }, [messages, isLoading])
+  }, [messages, isLoading, isScrolledUp])
 
   useEffect(() => {
     if (isLoading && !wasLoadingRef.current) {

@@ -143,14 +143,14 @@ function buildSystemPrompt(context = {}, personaMode = 'chill') {
   const now = new Date();
   const timeStr = now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
   const hour = now.getHours();
-  let timeHint = '';
-
-  if (hour >= 6 && hour < 11) timeHint = 'Buổi sáng, nắng nhẹ, hợp đi bộ.';
-  else if (hour >= 11 && hour < 14) timeHint = 'Giữa trưa, nắng gắt, UV cao, nên indoor.';
-  else if (hour >= 14 && hour < 17) timeHint = 'Chiều, nắng giảm dần, thoáng hơn.';
-  else if (hour >= 17 && hour < 20) timeHint = 'Chiều tối, mát mẻ, lý tưởng để ra ngoài.';
-  else if (hour >= 20 && hour < 23) timeHint = 'Tối, mát và thoáng.';
-  else timeHint = 'Khuya rồi, nên nghỉ ngơi.';
+  const timeHint = (() => {
+    if (hour >= 6 && hour < 11) return 'Buổi sáng, nắng nhẹ, hợp đi bộ.';
+    if (hour >= 11 && hour < 14) return 'Giữa trưa, nắng gắt, UV cao, nên indoor.';
+    if (hour >= 14 && hour < 17) return 'Chiều, nắng giảm dần, thoáng hơn.';
+    if (hour >= 17 && hour < 20) return 'Chiều tối, mát mẻ, lý tưởng để ra ngoài.';
+    if (hour >= 20 && hour < 23) return 'Tối, mát và thoáng.';
+    return 'Khuya rồi, nên nghỉ ngơi.';
+  })();
 
   return `${personaPrompt}
 

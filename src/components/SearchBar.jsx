@@ -23,11 +23,8 @@ function SearchBar({ onSelectLocation }) {
 
   useEffect(() => {
     const trimmed = query.trim()
-    setError('')
 
     if (trimmed.length < 2) {
-      setResults([])
-      abortRef.current?.abort()
       return undefined
     }
 
@@ -68,6 +65,18 @@ function SearchBar({ onSelectLocation }) {
     }
   }, [query])
 
+  function handleQueryChange(event) {
+    const nextQuery = event.target.value
+    setQuery(nextQuery)
+    setError('')
+
+    if (nextQuery.trim().length < 2) {
+      abortRef.current?.abort()
+      setIsLoading(false)
+      setResults([])
+    }
+  }
+
   function selectResult(result) {
     const lat = Number(result.lat)
     const lng = Number(result.lon)
@@ -91,7 +100,7 @@ function SearchBar({ onSelectLocation }) {
         <span className="search-icon" aria-hidden="true">⌕</span>
         <input
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={handleQueryChange}
           placeholder="Tìm đường, địa điểm..."
           aria-label="Tìm đường, địa điểm"
         />
