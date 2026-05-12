@@ -1,0 +1,272 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { getAlternativeRoutes } from './routeService.js';
+
+const ORIGIN = { lat: 10.7769, lng: 106.7009 };
+const DESTINATION = { lat: 10.7893, lng: 106.7218 };
+
+function jsonResponse(data, { ok = true, status = 200 } = {}) {
+  return {
+    ok,
+    status,
+    async json() {
+      return data;
+    }
+  };
+}
+
+function osrmRoute({
+  coordinates = [
+    [ORIGIN.lng, ORIGIN.lat],
+    [106.711, 10.783],
+    [DESTINATION.lng, DESTINATION.lat]
+  ],
+  duration = 900,
+  distance = 4200
+} = {}) {
+  return {
+    geometry: { type: 'LineString', coordinates },
+    duration,
+    distance,
+    legs: [{ steps: [{ name: 'sample road', distance, duration }] }]
+  };
+}
+
+function osrmResponse(routes) {
+  return jsonResponse({ code: 'Ok', routes });
+}
+
+function weatherResponse({ aqi = 58, pm25 = 12, pm10 = 22, uv = 4, temp = 29 } = {}) {
+  return {
+    weather: jsonResponse({
+      current: {
+        temperature_2m: temp,
+        relative_humidity_2m: 68,
+        wind_speed_10m: 2.4,
+        wind_direction_10m: 170,
+        uv_index: uv
+      }
+    }),
+    air: jsonResponse({
+      current: {
+        us_aqi: aqi,
+        pm2_5: pm25,
+        pm10,
+        nitrogen_dioxide: 18,
+        ozone: 40,
+        carbon_monoxide: 480
+      }
+    })
+  };
+}
+
+function installFetch(handler) {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = handler;
+  return () => {
+    globalThis.fetch = originalFetch;
+  };
+}
+
+function assertDrawableRoute(route, source = undefined) {
+  assert.ok(route, 'route should exist');
+  if (source) assert.equal(route.source, source);
+  assert.equal(route.geometry?.type, 'LineString');
+  assert.ok(route.geometry.coordinates.length >= 2, 'route should have at least two coordinates');
+  for (const coordinate of route.geometry.coordinates) {
+    assert.equal(coordinate.length >= 2, true);
+    assert.equal(Number.isFinite(coordinate[0]), true);
+    assert.equal(Number.isFinite(coordinate[1]), true);
+  }
+  assert.equal(route.distance > 0, true);
+  assert.equal(route.duration > 0, true);
+  assert.equal(Number.isFinite(route.greenScore), true);
+  assert.equal(Number.isFinite(route.comfortScore), true);
+  assert.equal(route.greenScore >= 0 && route.greenScore <= 100, true);
+  assert.equal(route.comfortScore >= 0 && route.comfortScore <= 100, true);
+  assert.equal(typeof route.durationText, 'string');
+  assert.equal(typeof route.distanceText, 'string');
+  assert.ok(['Rất dễ chịu', 'Dễ chịu', 'Tạm ổn', 'Nên cân nhắc'].includes(route.comfortLabel));
+}
+
+function assertFallbackEndpoints(route) {
+  const coordinates = route.geometry.coordinates;
+  assert.deepEqual(coordinates[0], [ORIGIN.lng, ORIGIN.lat]);
+  assert.deepEqual(coordinates.at(-1), [DESTINATION.lng, DESTINATION.lat]);
+}
+
+test('getAlternativeRoutes builds OSRM URL with normalized fromLng,fromLat;toLng,toLat order', async () => {
+  const calls = [];
+  const restoreFetch = installFetch(async (url, options) => {
+    calls.push({ url: String(url), options });
+    if (String(url).includes('/route/v1/driving/')) {
+      return osrmResponse([
+        osrmRoute({ duration: 1200 }),
+        osrmRoute({ duration: 1500, coordinates: [[ORIGIN.lng, ORIGIN.lat], [106.716, 10.786], [DESTINATION.lng, DESTINATION.lat]] })
+      ]);
+    }
+    if (String(url).includes('air-quality-api.open-meteo.com')) return weatherResponse().air;
+    if (String(url).includes('api.open-meteo.com')) return weatherResponse().weather;
+    return jsonResponse({ elements: [{ type: 'count' }, { type: 'count' }] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(String(DESTINATION.lat), String(DESTINATION.lng), String(ORIGIN.lat), String(ORIGIN.lng), 'fastest');
+    assert.equal(routes.length, 1);
+    assertDrawableRoute(routes[0], 'osrm');
+
+    const osrmUrl = calls.find((call) => call.url.includes('/route/v1/driving/'))?.url;
+    assert.ok(osrmUrl, 'OSRM request should be made');
+    assert.match(osrmUrl, /\/driving\/106\.7009,10\.7769;106\.7218,10\.7893\?/);
+    assert.doesNotMatch(osrmUrl, /NaN|undefined|null/);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('route selection chooses fastest duration and coolest highest comfort among valid alternatives', async () => {
+  const fastCoordinates = [[ORIGIN.lng, ORIGIN.lat], [106.704, 10.779], [DESTINATION.lng, DESTINATION.lat]];
+  const coolCoordinates = [[ORIGIN.lng, ORIGIN.lat], [106.714, 10.787], [DESTINATION.lng, DESTINATION.lat]];
+  const restoreFetch = installFetch(async (url) => {
+    const href = String(url);
+    if (href.includes('/route/v1/driving/')) {
+      return osrmResponse([
+        osrmRoute({ coordinates: fastCoordinates, duration: 600, distance: 2500 }),
+        osrmRoute({ coordinates: coolCoordinates, duration: 900, distance: 3200 })
+      ]);
+    }
+    if (href.includes('air-quality-api.open-meteo.com')) {
+      const coolSample = href.includes('latitude=10.787') || href.includes('longitude=106.714');
+      return weatherResponse(coolSample ? { aqi: 20, pm25: 4, pm10: 8, uv: 2, temp: 27 } : { aqi: 190, pm25: 65, pm10: 110, uv: 9, temp: 35 }).air;
+    }
+    if (href.includes('api.open-meteo.com')) {
+      const coolSample = href.includes('latitude=10.787') || href.includes('longitude=106.714');
+      return weatherResponse(coolSample ? { aqi: 20, pm25: 4, pm10: 8, uv: 2, temp: 27 } : { aqi: 190, pm25: 65, pm10: 110, uv: 9, temp: 35 }).weather;
+    }
+    return jsonResponse({ elements: [{ type: 'count' }] });
+  });
+
+  try {
+    const [fastest] = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'fastest');
+    const [coolest] = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'coolest');
+
+    assertDrawableRoute(fastest, 'osrm');
+    assertDrawableRoute(coolest, 'osrm');
+    assert.equal(fastest.duration, 600);
+    assert.deepEqual(fastest.geometry.coordinates, fastCoordinates);
+    assert.deepEqual(coolest.geometry.coordinates, coolCoordinates);
+    assert.equal(coolest.comfortScore > fastest.comfortScore, true);
+    assert.equal(coolest.aqiAverage < fastest.aqiAverage, true);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('OSRM failures, empty routes, timeouts, and malformed geometry return drawable fallback routes', async () => {
+  const cases = [
+    ['non-OK response', async () => jsonResponse({ message: 'nope' }, { ok: false, status: 503 })],
+    ['network rejection', async () => { throw new Error('network down'); }],
+    ['empty routes', async () => jsonResponse({ code: 'Ok', routes: [] })],
+    ['malformed geometry', async () => osrmResponse([osrmRoute({ coordinates: [] })])],
+    ['stalled response', () => new Promise(() => {})]
+  ];
+
+  for (const [name, osrmHandler] of cases) {
+    await test(name, async () => {
+      const restoreFetch = installFetch(async (url) => {
+        const href = String(url);
+        if (href.includes('/route/v1/driving/')) return osrmHandler();
+        if (href.includes('air-quality-api.open-meteo.com')) return weatherResponse().air;
+        if (href.includes('api.open-meteo.com')) return weatherResponse().weather;
+        return jsonResponse({ elements: [] });
+      });
+
+      try {
+        const startedAt = Date.now();
+        const routes = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'fastest');
+        const elapsed = Date.now() - startedAt;
+        assert.equal(routes.length, 1);
+        assertDrawableRoute(routes[0], 'fallback');
+        assertFallbackEndpoints(routes[0]);
+        assert.equal(elapsed < 5000, true, `${name} took ${elapsed}ms`);
+      } finally {
+        restoreFetch();
+      }
+    });
+  }
+});
+
+test('enrichment rejection or slowness preserves valid OSRM geometry with bounded comfort metadata', async () => {
+  const validCoordinates = [[ORIGIN.lng, ORIGIN.lat], [106.712, 10.785], [DESTINATION.lng, DESTINATION.lat]];
+  const restoreFetch = installFetch(async (url, options) => {
+    const href = String(url);
+    if (href.includes('/route/v1/driving/')) return osrmResponse([osrmRoute({ coordinates: validCoordinates, duration: 700, distance: 3000 })]);
+    if (href.includes('air-quality-api.open-meteo.com')) throw new Error('air quality unavailable');
+    if (href.includes('api.open-meteo.com')) return new Promise(() => {});
+    if (options?.method === 'POST') return new Promise(() => {});
+    return jsonResponse({});
+  });
+
+  try {
+    const startedAt = Date.now();
+    const routes = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'fastest');
+    const elapsed = Date.now() - startedAt;
+    assert.equal(routes.length, 1);
+    assertDrawableRoute(routes[0], 'osrm');
+    assert.deepEqual(routes[0].geometry.coordinates, validCoordinates);
+    assert.equal(elapsed < 5000, true, `enrichment fallback took ${elapsed}ms`);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('invalid OSRM alternatives are dropped individually and all-invalid alternatives fall back', async () => {
+  const validCoordinates = [[ORIGIN.lng, ORIGIN.lat], [106.718, 10.788], [DESTINATION.lng, DESTINATION.lat]];
+  let allInvalid = false;
+  const restoreFetch = installFetch(async (url) => {
+    const href = String(url);
+    if (href.includes('/route/v1/driving/')) {
+      return allInvalid
+        ? osrmResponse([osrmRoute({ coordinates: [] }), { geometry: { type: 'Point', coordinates: [106.7, 10.7] }, duration: 1, distance: 1 }])
+        : osrmResponse([osrmRoute({ coordinates: [] }), osrmRoute({ coordinates: validCoordinates, duration: 800, distance: 3100 })]);
+    }
+    if (href.includes('air-quality-api.open-meteo.com')) return weatherResponse().air;
+    if (href.includes('api.open-meteo.com')) return weatherResponse().weather;
+    return jsonResponse({ elements: [{ type: 'count' }, { type: 'count' }, { type: 'count' }] });
+  });
+
+  try {
+    const [mixed] = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'fastest');
+    assertDrawableRoute(mixed, 'osrm');
+    assert.deepEqual(mixed.geometry.coordinates, validCoordinates);
+
+    allInvalid = true;
+    const [fallback] = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'fastest');
+    assertDrawableRoute(fallback, 'fallback');
+    assertFallbackEndpoints(fallback);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('fallback route survives enrichment rejection and timeout with safe metadata', async () => {
+  const restoreFetch = installFetch(async (url, options) => {
+    const href = String(url);
+    if (href.includes('/route/v1/driving/')) throw new Error('OSRM unavailable');
+    if (href.includes('air-quality-api.open-meteo.com')) return Promise.reject(new Error('air unavailable'));
+    if (href.includes('api.open-meteo.com')) return new Promise(() => {});
+    if (options?.method === 'POST') return new Promise(() => {});
+    return jsonResponse({});
+  });
+
+  try {
+    const startedAt = Date.now();
+    const [fallback] = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'coolest');
+    const elapsed = Date.now() - startedAt;
+    assertDrawableRoute(fallback, 'fallback');
+    assertFallbackEndpoints(fallback);
+    assert.equal(elapsed < 5000, true, `fallback enrichment timeout took ${elapsed}ms`);
+  } finally {
+    restoreFetch();
+  }
+});

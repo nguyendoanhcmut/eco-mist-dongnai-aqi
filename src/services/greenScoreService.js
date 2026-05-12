@@ -27,7 +27,10 @@ async function countGreenFeatures(lat, lng, radiusM = GREEN_BUFFER_M) {
     const response = await fetch(API_CONFIG.overpass, {
       method: 'POST',
       body: `data=${encodeURIComponent(query)}`,
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        ...(typeof globalThis.window === 'undefined' ? { 'User-Agent': 'MapMatRouteValidation/1.0' } : {})
+      },
     });
 
     if (!response.ok) return 0;

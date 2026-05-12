@@ -6,13 +6,17 @@ function formatDistance(meters) { return `${(meters / 1000).toFixed(1)} km`; }
 function formatDuration(seconds) { return `${Math.round(seconds / 60)} phút`; }
 
 const HCM_CENTER = { lat: 10.7769, lng: 106.7009 };
+const OSRM_TIMEOUT_MS = 2200;
+const OSRM_ATTEMPTS = 2;
+const ENRICHMENT_TIMEOUT_MS = 3200;
 
-const fallbackFast = [
-  [106.7009, 10.7769], [106.7035, 10.7778], [106.7072, 10.7793], [106.7108, 10.7816], [106.7148, 10.7842], [106.7191, 10.7869], [106.7218, 10.7893]
-];
-const fallbackCool = [
-  [106.7009, 10.7769], [106.6988, 10.7799], [106.6997, 10.7834], [106.7030, 10.7865], [106.7082, 10.7887], [106.7140, 10.7896], [106.7188, 10.7894], [106.7218, 10.7893]
-];
+const DEFAULT_ENVIRONMENT = {
+  avgTemp: 32,
+  avgPM25: 33,
+  avgUV: 7,
+  avgAQI: 112,
+  samples: []
+};
 
 function comfortLabel(score) {
   if (score >= 80) return 'Rất dễ chịu';
@@ -27,6 +31,108 @@ function normalizePreference(preference = 'fastest') {
   return 'fastest';
 }
 
+function describeError(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function toFiniteNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function isValidLat(value) {
+  return Number.isFinite(value) && value >= -90 && value <= 90;
+}
+
+function isValidLng(value) {
+  return Number.isFinite(value) && value >= -180 && value <= 180;
+}
+
+function normalizePoint(lat, lng, fallback = HCM_CENTER) {
+  const numericLat = toFiniteNumber(lat);
+  const numericLng = toFiniteNumber(lng);
+
+  if (isValidLat(numericLat) && isValidLng(numericLng)) {
+    return { lat: numericLat, lng: numericLng };
+  }
+
+  if (isValidLng(numericLat) && isValidLat(numericLng)) {
+    return { lat: numericLng, lng: numericLat };
+  }
+
+  return { ...fallback };
+}
+
+function isCoordinatePair(point) {
+  if (!Array.isArray(point) || point.length < 2) return false;
+  const lng = toFiniteNumber(point[0]);
+  const lat = toFiniteNumber(point[1]);
+  return isValidLng(lng) && isValidLat(lat);
+}
+
+function normalizeCoordinatePair(point) {
+  return [Number(point[0]), Number(point[1])];
+}
+
+function normalizeLineString(geometry) {
+  if (geometry?.type !== 'LineString' || !Array.isArray(geometry.coordinates)) return null;
+  if (geometry.coordinates.length < 2 || !geometry.coordinates.every(isCoordinatePair)) return null;
+  return {
+    type: 'LineString',
+    coordinates: geometry.coordinates.map(normalizeCoordinatePair)
+  };
+}
+
+function withTimeout(promise, timeoutMs, label) {
+  let timeoutId;
+  const timeout = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error(`${label} quá thời gian ${timeoutMs}ms`)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timeoutId));
+}
+
+function safeEnvironment(coordinates = []) {
+  const samples = coordinates.map(([lng, lat], index) => ({
+    index,
+    lat,
+    lng,
+    temp: DEFAULT_ENVIRONMENT.avgTemp,
+    humidity: 74,
+    wind_speed: 2.6,
+    uv_index: DEFAULT_ENVIRONMENT.avgUV,
+    aqi: DEFAULT_ENVIRONMENT.avgAQI,
+    pm25: DEFAULT_ENVIRONMENT.avgPM25,
+    pm10: 58,
+    no2: 24,
+    o3: 42,
+    source: 'mock'
+  }));
+
+  return { ...DEFAULT_ENVIRONMENT, samples };
+}
+
+function normalizeEnvironment(environment, coordinates) {
+  const fallback = safeEnvironment(coordinates);
+  const samples = Array.isArray(environment?.samples) ? environment.samples : fallback.samples;
+  return {
+    avgTemp: Number.isFinite(Number(environment?.avgTemp)) ? Number(environment.avgTemp) : fallback.avgTemp,
+    avgPM25: Number.isFinite(Number(environment?.avgPM25)) ? Number(environment.avgPM25) : fallback.avgPM25,
+    avgUV: Number.isFinite(Number(environment?.avgUV)) ? Number(environment.avgUV) : fallback.avgUV,
+    avgAQI: Number.isFinite(Number(environment?.avgAQI)) ? Number(environment.avgAQI) : fallback.avgAQI,
+    samples
+  };
+}
+
+function clampScore(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 0;
+  return Math.max(0, Math.min(100, Math.round(number)));
+}
+
+function clampCoordinate(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
 function calculateComfortScore(environment, route, greenScore = 0) {
   const aqiPenalty = Math.min(45, (environment.avgAQI || 0) * 0.22);
   const pm25Penalty = Math.min(25, (environment.avgPM25 || 0) * 0.55);
@@ -39,10 +145,15 @@ function calculateComfortScore(environment, route, greenScore = 0) {
 
 async function enrichComfort(route) {
   const coordinates = route.geometry?.coordinates || [];
-  const [environment, greenScore] = await Promise.all([
-    getEnvironmentAlongRoute(coordinates),
-    getGreenScore(coordinates)
+  const [environmentResult, greenScoreResult] = await Promise.allSettled([
+    withTimeout(getEnvironmentAlongRoute(coordinates), ENRICHMENT_TIMEOUT_MS, 'Enrichment Open-Meteo'),
+    withTimeout(getGreenScore(coordinates), ENRICHMENT_TIMEOUT_MS, 'Enrichment Overpass')
   ]);
+  const environment = normalizeEnvironment(
+    environmentResult.status === 'fulfilled' ? environmentResult.value : null,
+    coordinates
+  );
+  const greenScore = clampScore(greenScoreResult.status === 'fulfilled' ? greenScoreResult.value : 0);
   const comfortScore = calculateComfortScore(environment, route, greenScore);
   return {
     ...route,
@@ -54,14 +165,67 @@ async function enrichComfort(route) {
   };
 }
 
-async function fallbackRoutes(toLat, toLng, preference = 'fastest') {
-  const targetLat = toLat || HCM_CENTER.lat;
-  const targetLng = toLng || HCM_CENTER.lng;
-  const fast = [...fallbackFast.slice(0, -1), [targetLng, targetLat]];
-  const cool = [...fallbackCool.slice(0, -1), [targetLng, targetLat]];
+function haversineMeters(from, to) {
+  const earthRadiusM = 6371000;
+  const toRadians = (degrees) => degrees * (Math.PI / 180);
+  const deltaLat = toRadians(to.lat - from.lat);
+  const deltaLng = toRadians(to.lng - from.lng);
+  const lat1 = toRadians(from.lat);
+  const lat2 = toRadians(to.lat);
+  const a = Math.sin(deltaLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLng / 2) ** 2;
+  return earthRadiusM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function interpolatePoint(from, to, ratio, offset = 0) {
+  const lat = from.lat + (to.lat - from.lat) * ratio + offset;
+  const lng = from.lng + (to.lng - from.lng) * ratio - offset;
+  return [clampCoordinate(lng, -180, 180), clampCoordinate(lat, -90, 90)];
+}
+
+function buildFallbackCoordinates(from, to, preference = 'fastest') {
+  if (normalizePreference(preference) === 'coolest') {
+    return [
+      [from.lng, from.lat],
+      interpolatePoint(from, to, 0.25, 0.0025),
+      interpolatePoint(from, to, 0.5, 0.0035),
+      interpolatePoint(from, to, 0.75, 0.002),
+      [to.lng, to.lat]
+    ];
+  }
+
+  return [
+    [from.lng, from.lat],
+    interpolatePoint(from, to, 0.33),
+    interpolatePoint(from, to, 0.66),
+    [to.lng, to.lat]
+  ];
+}
+
+function createFallbackRoute(id, label, from, to, preference, routeFactor) {
+  const straightDistance = Math.max(200, haversineMeters(from, to));
+  const distance = Math.round(straightDistance * routeFactor);
+  const duration = Math.round(distance / 4.8);
+  return {
+    id,
+    label,
+    color: '#c5a55a',
+    geometry: { type: 'LineString', coordinates: buildFallbackCoordinates(from, to, preference) },
+    duration,
+    distance,
+    durationText: formatDuration(duration),
+    distanceText: formatDistance(distance),
+    steps: [],
+    aqiAverage: DEFAULT_ENVIRONMENT.avgAQI,
+    source: 'fallback'
+  };
+}
+
+async function fallbackRoutes(toLat, toLng, preference = 'fastest', fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng) {
+  const from = normalizePoint(fromLat, fromLng, USER_LOCATION);
+  const to = normalizePoint(toLat, toLng, HCM_CENTER);
   const routes = [
-    { id: 'fastest', label: 'Tuyến nhanh', color: '#c5a55a', geometry: { type: 'LineString', coordinates: fast }, duration: 1080, distance: 5200, durationText: '18 phút', distanceText: '5.2 km', aqiAverage: 132, source: 'fallback' },
-    { id: 'coolest', label: 'Tuyến mát', color: '#c5a55a', geometry: { type: 'LineString', coordinates: cool }, duration: 1500, distance: 6100, durationText: '25 phút', distanceText: '6.1 km', aqiAverage: 104, source: 'fallback' }
+    createFallbackRoute('fastest', 'Tuyến nhanh', from, to, 'fastest', 1.18),
+    createFallbackRoute('coolest', 'Tuyến mát', from, to, 'coolest', 1.38)
   ];
   const enriched = await Promise.all(routes.map(enrichComfort));
   return [pickOptimalRoute(enriched, preference)];
@@ -69,47 +233,80 @@ async function fallbackRoutes(toLat, toLng, preference = 'fastest') {
 
 async function fetchOsrmRoute(fromLat, fromLng, toLat, toLng, extra = '') {
   const url = `${API_CONFIG.osrm}/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson&steps=true${extra}`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`OSRM trả mã ${response.status}`);
-  const data = await response.json();
-  if (data.code !== 'Ok' || !data.routes?.length) throw new Error('OSRM không tìm được đường');
-  return data.routes;
+  let lastError;
+
+  for (let attempt = 1; attempt <= OSRM_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await withTimeout(fetch(url), OSRM_TIMEOUT_MS, 'OSRM');
+      if (!response.ok) throw new Error(`OSRM trả mã ${response.status}`);
+      const data = await withTimeout(response.json(), OSRM_TIMEOUT_MS, 'OSRM JSON');
+      if (data.code !== 'Ok' || !data.routes?.length) throw new Error('OSRM không tìm được đường');
+      return data.routes;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  throw lastError;
 }
 
 function pickOptimalRoute(routes, preference = 'fastest') {
-  if (!routes.length) return null;
+  const validRoutes = routes.filter(Boolean);
+  if (!validRoutes.length) return null;
   if (normalizePreference(preference) === 'coolest') {
-    return [...routes].sort((a, b) => (b.comfortScore - a.comfortScore) || (a.duration - b.duration))[0];
+    return [...validRoutes].sort((a, b) => (b.comfortScore - a.comfortScore) || (a.duration - b.duration))[0];
   }
-  return [...routes].sort((a, b) => (a.duration - b.duration) || (b.comfortScore - a.comfortScore))[0];
+  return [...validRoutes].sort((a, b) => (a.duration - b.duration) || (b.comfortScore - a.comfortScore))[0];
+}
+
+function createOsrmRoute(route, index) {
+  const geometry = normalizeLineString(route.geometry);
+  if (!geometry) return null;
+
+  const duration = Number(route.duration);
+  const distance = Number(route.distance);
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(distance) || distance <= 0) return null;
+
+  return {
+    id: index === 0 ? 'fastest' : 'coolest',
+    label: index === 0 ? 'Tuyến nhanh' : 'Tuyến mát',
+    color: '#c5a55a',
+    geometry,
+    duration,
+    distance,
+    durationText: formatDuration(duration),
+    distanceText: formatDistance(distance),
+    steps: route.legs?.[0]?.steps || [],
+    aqiAverage: index === 0 ? 132 : 108,
+    source: 'osrm'
+  };
 }
 
 export async function getRoute(fromLat, fromLng, toLat, toLng) {
-  const [route] = await fetchOsrmRoute(fromLat, fromLng, toLat, toLng);
-  return { geometry: route.geometry, duration: route.duration, distance: route.distance, durationText: formatDuration(route.duration), distanceText: formatDistance(route.distance), steps: route.legs?.[0]?.steps || [] };
+  const from = normalizePoint(fromLat, fromLng, USER_LOCATION);
+  const to = normalizePoint(toLat, toLng, HCM_CENTER);
+  const [route] = await fetchOsrmRoute(from.lat, from.lng, to.lat, to.lng);
+  const normalized = createOsrmRoute(route, 0);
+  if (!normalized) {
+    const [fallback] = await fallbackRoutes(to.lat, to.lng, 'fastest', from.lat, from.lng);
+    return fallback;
+  }
+  return { geometry: normalized.geometry, duration: normalized.duration, distance: normalized.distance, durationText: normalized.durationText, distanceText: normalized.distanceText, steps: normalized.steps };
 }
 
 export async function getAlternativeRoutes(toLat = HCM_CENTER.lat, toLng = HCM_CENTER.lng, fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng, preference = 'fastest') {
+  const from = normalizePoint(fromLat, fromLng, USER_LOCATION);
+  const to = normalizePoint(toLat, toLng, HCM_CENTER);
+
   try {
-    const routes = await fetchOsrmRoute(fromLat, fromLng, toLat, toLng, '&alternatives=2');
-    const normalized = routes.slice(0, 2).map((route, index) => ({
-      id: index === 0 ? 'fastest' : 'coolest',
-      label: index === 0 ? 'Tuyến nhanh' : 'Tuyến mát',
-      color: '#c5a55a',
-      geometry: route.geometry,
-      duration: route.duration,
-      distance: route.distance,
-      durationText: formatDuration(route.duration),
-      distanceText: formatDistance(route.distance),
-      steps: route.legs?.[0]?.steps || [],
-      aqiAverage: index === 0 ? 132 : 108,
-      source: 'osrm'
-    }));
+    const routes = await fetchOsrmRoute(from.lat, from.lng, to.lat, to.lng, '&alternatives=2');
+    const normalized = routes.slice(0, 3).map(createOsrmRoute).filter(Boolean);
+    if (!normalized.length) throw new Error('OSRM trả về hình học tuyến không dùng được');
     const enriched = await Promise.all(normalized.map(enrichComfort));
     const optimal = pickOptimalRoute(enriched, preference);
-    return optimal ? [optimal] : [];
+    return optimal ? [optimal] : fallbackRoutes(to.lat, to.lng, preference, from.lat, from.lng);
   } catch (error) {
-    console.warn('OSRM lỗi, dùng tuyến fallback TP.HCM:', error);
-    return fallbackRoutes(toLat, toLng, preference);
+    console.warn('OSRM lỗi, dùng tuyến fallback TP.HCM:', describeError(error));
+    return fallbackRoutes(to.lat, to.lng, preference, from.lat, from.lng);
   }
 }
