@@ -10,6 +10,7 @@ const HCM_CENTER = { lat: 10.7769, lng: 106.7009 };
 const OSRM_TIMEOUT_MS = 2200;
 const OSRM_ATTEMPTS = 2;
 const ENRICHMENT_TIMEOUT_MS = 3200;
+const ROUTE_TOTAL_TIMEOUT_MS = 4400;
 
 const DEFAULT_ENVIRONMENT = {
   avgTemp: 32,
@@ -79,11 +80,27 @@ function normalizeLineString(geometry) {
 }
 
 function withTimeout(promise, timeoutMs, label) {
+  if (timeoutMs <= 0) {
+    return Promise.reject(new Error(`${label} không còn thời gian xử lý`));
+  }
   let timeoutId;
   const timeout = new Promise((_, reject) => {
     timeoutId = setTimeout(() => reject(new Error(`${label} quá thời gian ${timeoutMs}ms`)), timeoutMs);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timeoutId));
+}
+
+function createDeadline(timeoutMs = ROUTE_TOTAL_TIMEOUT_MS) {
+  return Date.now() + timeoutMs;
+}
+
+function remainingBudgetMs(deadline, fallbackMs) {
+  if (!Number.isFinite(deadline)) return fallbackMs;
+  return Math.max(0, deadline - Date.now());
+}
+
+function boundedTimeoutMs(timeoutMs, deadline) {
+  return Math.min(timeoutMs, remainingBudgetMs(deadline, timeoutMs));
 }
 
 function safeEnvironment(coordinates = []) {
@@ -138,17 +155,8 @@ function calculateComfortScore(environment, route, greenScore = 0) {
   return Math.max(0, Math.min(100, Math.round(100 - aqiPenalty - pm25Penalty - uvPenalty - heatPenalty - durationPenalty + greenBonus)));
 }
 
-async function enrichComfort(route) {
-  const coordinates = route.geometry?.coordinates || [];
-  const [environmentResult, greenScoreResult] = await Promise.allSettled([
-    withTimeout(getEnvironmentAlongRoute(coordinates), ENRICHMENT_TIMEOUT_MS, 'Enrichment Open-Meteo'),
-    withTimeout(getGreenScore(coordinates), ENRICHMENT_TIMEOUT_MS, 'Enrichment Overpass')
-  ]);
-  const environment = normalizeEnvironment(
-    environmentResult.status === 'fulfilled' ? environmentResult.value : null,
-    coordinates
-  );
-  const greenScore = clampScore(greenScoreResult.status === 'fulfilled' ? greenScoreResult.value : 0);
+function withComfortMetadata(route, environment, greenScoreValue = 0) {
+  const greenScore = clampScore(greenScoreValue);
   const comfortScore = calculateComfortScore(environment, route, greenScore);
   return {
     ...route,
@@ -158,6 +166,26 @@ async function enrichComfort(route) {
     comfortScore,
     comfortLabel: comfortLabel(comfortScore)
   };
+}
+
+function withSafeComfort(route) {
+  return withComfortMetadata(route, safeEnvironment(route.geometry?.coordinates || []), 0);
+}
+
+async function enrichComfort(route, { deadline } = {}) {
+  const coordinates = route.geometry?.coordinates || [];
+  const enrichmentTimeoutMs = boundedTimeoutMs(ENRICHMENT_TIMEOUT_MS, deadline);
+  if (enrichmentTimeoutMs <= 0) return withSafeComfort(route);
+
+  const [environmentResult, greenScoreResult] = await Promise.allSettled([
+    withTimeout(getEnvironmentAlongRoute(coordinates), enrichmentTimeoutMs, 'Enrichment Open-Meteo'),
+    withTimeout(getGreenScore(coordinates), enrichmentTimeoutMs, 'Enrichment Overpass')
+  ]);
+  const environment = normalizeEnvironment(
+    environmentResult.status === 'fulfilled' ? environmentResult.value : null,
+    coordinates
+  );
+  return withComfortMetadata(route, environment, greenScoreResult.status === 'fulfilled' ? greenScoreResult.value : 0);
 }
 
 function haversineMeters(from, to) {
@@ -215,26 +243,30 @@ function createFallbackRoute(id, label, from, to, preference, routeFactor) {
   };
 }
 
-async function fallbackRoutes(toLat, toLng, preference = 'fastest', fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng) {
+async function fallbackRoutes(toLat, toLng, preference = 'fastest', fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng, { deadline } = {}) {
   const from = normalizePoint(fromLat, fromLng, USER_LOCATION);
   const to = normalizePoint(toLat, toLng, HCM_CENTER);
   const routes = [
     createFallbackRoute('fastest', 'Tuyến nhanh', from, to, 'fastest', 1.18),
     createFallbackRoute('coolest', 'Tuyến mát', from, to, 'coolest', 1.38)
   ];
-  const enriched = await Promise.all(routes.map(enrichComfort));
+  const enriched = await Promise.all(routes.map((route) => enrichComfort(route, { deadline })));
   return [pickOptimalRoute(enriched, preference)];
 }
 
-async function fetchOsrmRoute(fromLat, fromLng, toLat, toLng, extra = '') {
+async function fetchOsrmRoute(fromLat, fromLng, toLat, toLng, extra = '', { deadline } = {}) {
   const url = `${API_CONFIG.osrm}/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson&steps=true${extra}`;
   let lastError;
 
   for (let attempt = 1; attempt <= OSRM_ATTEMPTS; attempt += 1) {
+    const attemptTimeoutMs = boundedTimeoutMs(OSRM_TIMEOUT_MS, deadline);
+    if (attemptTimeoutMs <= 0) break;
+
     try {
-      const response = await withTimeout(fetch(url), OSRM_TIMEOUT_MS, 'OSRM');
+      const response = await withTimeout(fetch(url), attemptTimeoutMs, 'OSRM');
       if (!response.ok) throw new Error(`OSRM trả mã ${response.status}`);
-      const data = await withTimeout(response.json(), OSRM_TIMEOUT_MS, 'OSRM JSON');
+      const jsonTimeoutMs = boundedTimeoutMs(OSRM_TIMEOUT_MS, deadline);
+      const data = await withTimeout(response.json(), jsonTimeoutMs, 'OSRM JSON');
       if (data.code !== 'Ok' || !data.routes?.length) throw new Error('OSRM không tìm được đường');
       return data.routes;
     } catch (error) {
@@ -242,7 +274,7 @@ async function fetchOsrmRoute(fromLat, fromLng, toLat, toLng, extra = '') {
     }
   }
 
-  throw lastError;
+  throw lastError || new Error('OSRM không còn thời gian xử lý');
 }
 
 function pickOptimalRoute(routes, preference = 'fastest') {
@@ -278,30 +310,38 @@ function createOsrmRoute(route, index) {
 }
 
 export async function getRoute(fromLat, fromLng, toLat, toLng) {
+  const deadline = createDeadline();
   const from = normalizePoint(fromLat, fromLng, USER_LOCATION);
   const to = normalizePoint(toLat, toLng, HCM_CENTER);
-  const [route] = await fetchOsrmRoute(from.lat, from.lng, to.lat, to.lng);
-  const normalized = createOsrmRoute(route, 0);
-  if (!normalized) {
-    const [fallback] = await fallbackRoutes(to.lat, to.lng, 'fastest', from.lat, from.lng);
+  try {
+    const [route] = await fetchOsrmRoute(from.lat, from.lng, to.lat, to.lng, '', { deadline });
+    const normalized = createOsrmRoute(route, 0);
+    if (!normalized) {
+      const [fallback] = await fallbackRoutes(to.lat, to.lng, 'fastest', from.lat, from.lng, { deadline });
+      return fallback;
+    }
+    return { geometry: normalized.geometry, duration: normalized.duration, distance: normalized.distance, durationText: normalized.durationText, distanceText: normalized.distanceText, steps: normalized.steps };
+  } catch (error) {
+    console.warn('OSRM lỗi, dùng tuyến fallback TP.HCM:', describeError(error));
+    const [fallback] = await fallbackRoutes(to.lat, to.lng, 'fastest', from.lat, from.lng, { deadline });
     return fallback;
   }
-  return { geometry: normalized.geometry, duration: normalized.duration, distance: normalized.distance, durationText: normalized.durationText, distanceText: normalized.distanceText, steps: normalized.steps };
 }
 
 export async function getAlternativeRoutes(toLat = HCM_CENTER.lat, toLng = HCM_CENTER.lng, fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng, preference = 'fastest') {
+  const deadline = createDeadline();
   const from = normalizePoint(fromLat, fromLng, USER_LOCATION);
   const to = normalizePoint(toLat, toLng, HCM_CENTER);
 
   try {
-    const routes = await fetchOsrmRoute(from.lat, from.lng, to.lat, to.lng, '&alternatives=2');
+    const routes = await fetchOsrmRoute(from.lat, from.lng, to.lat, to.lng, '&alternatives=2', { deadline });
     const normalized = routes.slice(0, 3).map(createOsrmRoute).filter(Boolean);
     if (!normalized.length) throw new Error('OSRM trả về hình học tuyến không dùng được');
-    const enriched = await Promise.all(normalized.map(enrichComfort));
+    const enriched = await Promise.all(normalized.map((route) => enrichComfort(route, { deadline })));
     const optimal = pickOptimalRoute(enriched, preference);
-    return optimal ? [optimal] : fallbackRoutes(to.lat, to.lng, preference, from.lat, from.lng);
+    return optimal ? [optimal] : fallbackRoutes(to.lat, to.lng, preference, from.lat, from.lng, { deadline });
   } catch (error) {
     console.warn('OSRM lỗi, dùng tuyến fallback TP.HCM:', describeError(error));
-    return fallbackRoutes(to.lat, to.lng, preference, from.lat, from.lng);
+    return fallbackRoutes(to.lat, to.lng, preference, from.lat, from.lng, { deadline });
   }
 }

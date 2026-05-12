@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getAlternativeRoutes } from './routeService.js';
+import { getAlternativeRoutes, getRoute } from './routeService.js';
 
 const ORIGIN = { lat: 10.7769, lng: 106.7009 };
 const DESTINATION = { lat: 10.7893, lng: 106.7218 };
@@ -268,5 +268,60 @@ test('fallback route survives enrichment rejection and timeout with safe metadat
     assert.equal(elapsed < 5000, true, `fallback enrichment timeout took ${elapsed}ms`);
   } finally {
     restoreFetch();
+  }
+});
+
+test('fallback route survives stalled OSRM attempts and stalled enrichment within validation budget', async () => {
+  const restoreFetch = installFetch(async (url, options) => {
+    const href = String(url);
+    if (href.includes('/route/v1/driving/')) return new Promise(() => {});
+    if (href.includes('air-quality-api.open-meteo.com')) return new Promise(() => {});
+    if (href.includes('api.open-meteo.com')) return new Promise(() => {});
+    if (options?.method === 'POST') return new Promise(() => {});
+    return jsonResponse({});
+  });
+
+  try {
+    const startedAt = Date.now();
+    const [fallback] = await getAlternativeRoutes(DESTINATION.lat, DESTINATION.lng, ORIGIN.lat, ORIGIN.lng, 'coolest');
+    const elapsed = Date.now() - startedAt;
+    assertDrawableRoute(fallback, 'fallback');
+    assertFallbackEndpoints(fallback);
+    assert.equal(fallback.geometry.coordinates.length > 1, true);
+    assert.equal(elapsed < 5000, true, `combined fallback timeout path took ${elapsed}ms`);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('getRoute returns a drawable fallback when OSRM fails instead of throwing', async () => {
+  const cases = [
+    ['non-OK response', async () => jsonResponse({ code: 'Error' }, { ok: false, status: 503 })],
+    ['network rejection', async () => { throw new Error('network down'); }],
+    ['stalled response', () => new Promise(() => {})],
+    ['malformed geometry', async () => osrmResponse([osrmRoute({ coordinates: [] })])]
+  ];
+
+  for (const [name, osrmHandler] of cases) {
+    await test(name, async () => {
+      const restoreFetch = installFetch(async (url) => {
+        const href = String(url);
+        if (href.includes('/route/v1/driving/')) return osrmHandler();
+        if (href.includes('air-quality-api.open-meteo.com')) return weatherResponse().air;
+        if (href.includes('api.open-meteo.com')) return weatherResponse().weather;
+        return jsonResponse({ elements: [] });
+      });
+
+      try {
+        const startedAt = Date.now();
+        const route = await getRoute(ORIGIN.lat, ORIGIN.lng, DESTINATION.lat, DESTINATION.lng);
+        const elapsed = Date.now() - startedAt;
+        assertDrawableRoute(route, 'fallback');
+        assertFallbackEndpoints(route);
+        assert.equal(elapsed < 5000, true, `${name} took ${elapsed}ms`);
+      } finally {
+        restoreFetch();
+      }
+    });
   }
 });
