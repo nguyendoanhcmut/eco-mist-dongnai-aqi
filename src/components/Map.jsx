@@ -4,6 +4,7 @@ import Popup from './Popup'
 import PlacePopup from './PlacePopup'
 import Legend from './Legend'
 import { getRouteLayerSummary, syncRouteLayer } from './mapRouteLayer.js'
+import { getGreenOverlayLayerSummary, syncGreenOverlayLayers } from './hcmGreenOverlayLayer.js'
 import './Map.css'
 
 const STATUS_COLORS = {
@@ -126,6 +127,16 @@ function publishRouteDebugHandle(mapRef, routesRef) {
         containerX: point.x,
         containerY: point.y,
       }
+    },
+  }
+}
+
+function publishGreenOverlayDebugHandle(mapRef) {
+  if (typeof window === 'undefined') return
+
+  window.__MAPMAT_GREEN_DEBUG__ = {
+    getSummary() {
+      return getGreenOverlayLayerSummary(mapRef.current)
     },
   }
 }
@@ -292,6 +303,22 @@ function Map({
       map.addSource('user-location', { type: 'geojson', data: userLocationGeoJsonRef.current })
       map.addSource('user-pins', { type: 'geojson', data: userPinsGeoJsonRef.current })
 
+      const syncGreenOverlay = () => {
+        const result = syncGreenOverlayLayers(map)
+        publishGreenOverlayDebugHandle(mapRef)
+        return result.status !== 'deferred'
+      }
+
+      if (!syncGreenOverlay()) {
+        const syncGreenOverlayUntilReady = () => {
+          if (!syncGreenOverlay()) return
+          map.off('idle', syncGreenOverlayUntilReady)
+          map.off('styledata', syncGreenOverlayUntilReady)
+        }
+        map.on('idle', syncGreenOverlayUntilReady)
+        map.on('styledata', syncGreenOverlayUntilReady)
+      }
+
       map.addLayer({
         id: 'user-location-pulse',
         type: 'circle',
@@ -410,6 +437,7 @@ function Map({
 
       syncRouteLayer(map, routesRef.current)
       publishRouteDebugHandle(mapRef, routesRef)
+      publishGreenOverlayDebugHandle(mapRef)
 
       map.on('mouseenter', 'place-dots', () => {
         map.getCanvas().style.cursor = 'pointer'
@@ -494,7 +522,10 @@ function Map({
 
     return () => {
       if (pulseFrameRef.current) window.cancelAnimationFrame(pulseFrameRef.current)
-      if (typeof window !== 'undefined') delete window.__MAPMAT_ROUTE_DEBUG__
+      if (typeof window !== 'undefined') {
+        delete window.__MAPMAT_ROUTE_DEBUG__
+        delete window.__MAPMAT_GREEN_DEBUG__
+      }
       map.remove()
       mapRef.current = null
     }
