@@ -12,7 +12,69 @@ const STATUS_COLORS = {
 
 const MAP_STYLES = {
   dark: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
-  light: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+  light: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json',
+}
+
+function toUserLocationGeoJson(userLocation) {
+  return {
+    type: 'FeatureCollection',
+    features: userLocation
+      ? [{
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [userLocation.lng, userLocation.lat] },
+        properties: {},
+      }]
+      : [],
+  }
+}
+
+function toUserPinsGeoJson(userPins = []) {
+  return {
+    type: 'FeatureCollection',
+    features: userPins.map((pin) => ({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [pin.lng, pin.lat] },
+      properties: {
+        id: pin.id,
+        label: pin.label || 'Ghim mới',
+      },
+    })),
+  }
+}
+
+
+function toPlacesGeoJson(places = []) {
+  return {
+    type: 'FeatureCollection',
+    features: places
+      .filter((place) => Number.isFinite(Number(place.lat)) && Number.isFinite(Number(place.lng)))
+      .map((place) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [Number(place.lng), Number(place.lat)] },
+        properties: {
+          id: place.id,
+          name: place.name || 'Địa điểm',
+          type: place.type || 'place',
+        },
+      })),
+  }
+}
+
+function toSelectedPlaceGeoJson(selectedPlace) {
+  return {
+    type: 'FeatureCollection',
+    features: selectedPlace && Number.isFinite(Number(selectedPlace.lat)) && Number.isFinite(Number(selectedPlace.lng))
+      ? [{
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [Number(selectedPlace.lng), Number(selectedPlace.lat)] },
+        properties: {
+          id: selectedPlace.id,
+          name: selectedPlace.name || 'Điểm đã chọn',
+          type: selectedPlace.type || 'place',
+        },
+      }]
+      : [],
+  }
 }
 
 function toGeoJson(stations) {
@@ -25,17 +87,46 @@ function toGeoJson(stations) {
         ...station,
         live: Boolean(station.live),
         color: STATUS_COLORS[station.status],
-        radius: Math.max(8, Math.min(26, station.aqi / 7)),
+        radius: 4.5,
       },
     })),
   }
 }
 
-function Map({ stations, selectedStationId, onSelectStation, mapTheme = 'dark' }) {
+function Map({
+  stations,
+  selectedStationId,
+  onSelectStation,
+  mapTheme = 'dark',
+  routes = [],
+  places = [],
+  selectedPlace = null,
+  onSelectPlace,
+  userLocation = null,
+  userPins = [],
+  onAddPin,
+  onRemovePin,
+  flyToLocation = null,
+  flyToTarget = null,
+}) {
   const containerRef = useRef(null)
   const mapRef = useRef(null)
   const stationsRef = useRef(stations)
+  const routesRef = useRef(routes)
+  const placesRef = useRef(places)
+  const selectedPlaceRef = useRef(selectedPlace)
+  const onSelectPlaceRef = useRef(onSelectPlace)
+  const userLocationRef = useRef(userLocation)
+  const userPinsRef = useRef(userPins)
+  const onAddPinRef = useRef(onAddPin)
+  const onRemovePinRef = useRef(onRemovePin)
+  const flyToLocationRef = useRef(flyToLocation)
   const geoJsonRef = useRef(null)
+  const userLocationGeoJsonRef = useRef(null)
+  const userPinsGeoJsonRef = useRef(null)
+  const placesGeoJsonRef = useRef(null)
+  const selectedPlaceGeoJsonRef = useRef(null)
+  const pulseFrameRef = useRef(null)
   const onSelectStationRef = useRef(onSelectStation)
   const [popupPosition, setPopupPosition] = useState(null)
   const selectedStation = useMemo(
@@ -43,9 +134,74 @@ function Map({ stations, selectedStationId, onSelectStation, mapTheme = 'dark' }
     [stations, selectedStationId],
   )
   const geoJson = useMemo(() => toGeoJson(stations), [stations])
-  stationsRef.current = stations
-  geoJsonRef.current = geoJson
-  onSelectStationRef.current = onSelectStation
+  const placesGeoJson = useMemo(() => toPlacesGeoJson(places), [places])
+  const selectedPlaceGeoJson = useMemo(() => toSelectedPlaceGeoJson(selectedPlace), [selectedPlace])
+  const userLocationGeoJson = useMemo(() => toUserLocationGeoJson(userLocation), [userLocation])
+  const userPinsGeoJson = useMemo(() => toUserPinsGeoJson(userPins), [userPins])
+
+  useEffect(() => {
+    stationsRef.current = stations
+  }, [stations])
+
+  useEffect(() => {
+    routesRef.current = routes
+  }, [routes])
+
+  useEffect(() => {
+    placesRef.current = places
+  }, [places])
+
+  useEffect(() => {
+    selectedPlaceRef.current = selectedPlace
+  }, [selectedPlace])
+
+  useEffect(() => {
+    onSelectPlaceRef.current = onSelectPlace
+  }, [onSelectPlace])
+
+  useEffect(() => {
+    userLocationRef.current = userLocation
+  }, [userLocation])
+
+  useEffect(() => {
+    userPinsRef.current = userPins
+  }, [userPins])
+
+  useEffect(() => {
+    onAddPinRef.current = onAddPin
+  }, [onAddPin])
+
+  useEffect(() => {
+    onRemovePinRef.current = onRemovePin
+  }, [onRemovePin])
+
+  useEffect(() => {
+    flyToLocationRef.current = flyToTarget || flyToLocation
+  }, [flyToLocation, flyToTarget])
+
+  useEffect(() => {
+    geoJsonRef.current = geoJson
+  }, [geoJson])
+
+  useEffect(() => {
+    placesGeoJsonRef.current = placesGeoJson
+  }, [placesGeoJson])
+
+  useEffect(() => {
+    selectedPlaceGeoJsonRef.current = selectedPlaceGeoJson
+  }, [selectedPlaceGeoJson])
+
+  useEffect(() => {
+    userLocationGeoJsonRef.current = userLocationGeoJson
+  }, [userLocationGeoJson])
+
+  useEffect(() => {
+    userPinsGeoJsonRef.current = userPinsGeoJson
+  }, [userPinsGeoJson])
+
+  useEffect(() => {
+    onSelectStationRef.current = onSelectStation
+  }, [onSelectStation])
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
@@ -53,7 +209,7 @@ function Map({ stations, selectedStationId, onSelectStation, mapTheme = 'dark' }
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: MAP_STYLES[mapTheme] ?? MAP_STYLES.dark,
-      center: [106.85, 10.95],
+      center: [106.7009, 10.7769],
       zoom: 10,
       pitch: 30,
       bearing: -8,
@@ -66,31 +222,65 @@ function Map({ stations, selectedStationId, onSelectStation, mapTheme = 'dark' }
 
     map.on('load', () => {
       map.addSource('stations', { type: 'geojson', data: geoJsonRef.current })
+      map.addSource('places', { type: 'geojson', data: placesGeoJsonRef.current })
+      map.addSource('selected-place', { type: 'geojson', data: selectedPlaceGeoJsonRef.current })
+      map.addSource('user-location', { type: 'geojson', data: userLocationGeoJsonRef.current })
+      map.addSource('user-pins', { type: 'geojson', data: userPinsGeoJsonRef.current })
 
       map.addLayer({
-        id: 'station-glow',
+        id: 'user-location-pulse',
         type: 'circle',
-        source: 'stations',
-        filter: ['==', ['get', 'status'], 'unhealthy'],
+        source: 'user-location',
         paint: {
-          'circle-radius': ['+', ['get', 'radius'], 14],
-          'circle-color': '#ef4444',
-          'circle-opacity': 0.22,
-          'circle-blur': 0.75,
+          'circle-radius': 20,
+          'circle-color': '#3b82f6',
+          'circle-opacity': 0.28,
+          'circle-blur': 0.35,
         },
       })
 
       map.addLayer({
-        id: 'station-rings',
+        id: 'user-location-dot',
         type: 'circle',
-        source: 'stations',
+        source: 'user-location',
         paint: {
-          'circle-radius': ['+', ['get', 'radius'], 5],
-          'circle-color': ['get', 'color'],
-          'circle-opacity': 0.16,
-          'circle-stroke-color': ['get', 'color'],
-          'circle-stroke-width': 1,
-          'circle-stroke-opacity': 0.45,
+          'circle-radius': 7,
+          'circle-color': '#3b82f6',
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2,
+          'circle-stroke-opacity': 0.95,
+        },
+      })
+
+      map.addLayer({
+        id: 'user-pins',
+        type: 'circle',
+        source: 'user-pins',
+        paint: {
+          'circle-radius': 8,
+          'circle-color': '#f59e0b',
+          'circle-opacity': 0.95,
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2,
+        },
+      })
+
+      map.addLayer({
+        id: 'user-pin-labels',
+        type: 'symbol',
+        source: 'user-pins',
+        layout: {
+          'text-field': ['to-string', ['get', 'label']],
+          'text-size': 12,
+          'text-font': ['Open Sans Semibold', 'Arial Unicode MS Regular'],
+          'text-offset': [0, -1.45],
+          'text-anchor': 'bottom',
+          'text-allow-overlap': true,
+        },
+        paint: {
+          'text-color': '#fef3c7',
+          'text-halo-color': 'rgba(15, 23, 42, 0.82)',
+          'text-halo-width': 1.2,
         },
       })
 
@@ -99,42 +289,97 @@ function Map({ stations, selectedStationId, onSelectStation, mapTheme = 'dark' }
         type: 'circle',
         source: 'stations',
         paint: {
-          'circle-radius': ['get', 'radius'],
+          'circle-radius': 4.5,
           'circle-color': ['get', 'color'],
-          'circle-opacity': 0.92,
-          'circle-stroke-color': [
-            'case',
-            ['==', ['get', 'live'], true],
-            '#ffffff',
-            'rgba(255,255,255,0.3)',
-          ],
-          'circle-stroke-width': [
-            'case',
-            ['==', ['get', 'live'], true],
-            3,
-            1,
-          ],
-          'circle-stroke-opacity': 0.9,
+          'circle-opacity': 0.4,
+          'circle-stroke-width': 0,
         },
       })
 
       map.addLayer({
-        id: 'station-labels',
+        id: 'place-dots',
+        type: 'circle',
+        source: 'places',
+        paint: {
+          'circle-radius': 5.5,
+          'circle-color': '#f8fafc',
+          'circle-opacity': 0.78,
+          'circle-stroke-color': 'rgba(15, 23, 42, 0.82)',
+          'circle-stroke-width': 1,
+        },
+      })
+
+      map.addLayer({
+        id: 'place-labels',
         type: 'symbol',
-        source: 'stations',
+        source: 'places',
         layout: {
-          'text-field': ['to-string', ['get', 'aqi']],
-          'text-size': 11,
-          'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'],
-          'text-offset': [0, 0],
-          'text-anchor': 'center',
-          'text-allow-overlap': true,
+          'text-field': ['to-string', ['get', 'name']],
+          'text-size': 10,
+          'text-font': ['Open Sans Semibold', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.15],
+          'text-anchor': 'top',
+          'text-allow-overlap': false,
+          'text-optional': true,
         },
         paint: {
-          'text-color': '#0f172a',
-          'text-halo-color': 'rgba(255,255,255,0.65)',
-          'text-halo-width': 0.8,
+          'text-color': '#f8fafc',
+          'text-halo-color': 'rgba(2, 6, 23, 0.92)',
+          'text-halo-width': 1.4,
         },
+      })
+
+      map.addLayer({
+        id: 'selected-place-highlight',
+        type: 'circle',
+        source: 'selected-place',
+        paint: {
+          'circle-radius': 10,
+          'circle-color': '#c5a55a',
+          'circle-opacity': 0.95,
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2,
+          'circle-stroke-opacity': 0.9,
+        },
+      })
+
+      const initialRoute = routesRef.current?.[0]
+      if (initialRoute?.geometry?.coordinates) {
+        map.addSource('route-best', {
+          type: 'geojson',
+          data: { type: 'Feature', geometry: initialRoute.geometry, properties: {} },
+        })
+        map.addLayer({
+          id: 'route-best',
+          type: 'line',
+          source: 'route-best',
+          layout: {
+            'line-cap': 'round',
+            'line-join': 'round',
+          },
+          paint: {
+            'line-color': '#c5a55a',
+            'line-width': 6,
+            'line-opacity': 0.9,
+            'line-blur': 0.2,
+          },
+        })
+      }
+
+      map.on('mouseenter', 'place-dots', () => {
+        map.getCanvas().style.cursor = 'pointer'
+      })
+
+      map.on('mouseleave', 'place-dots', () => {
+        map.getCanvas().style.cursor = ''
+      })
+
+      map.on('click', 'place-dots', (event) => {
+        const feature = event.features?.[0]
+        const id = feature?.properties?.id
+        const place = placesRef.current.find((item) => String(item.id) === String(id))
+        if (!place) return
+        onSelectPlaceRef.current?.(place)
       })
 
       map.on('mouseenter', 'station-circles', () => {
@@ -156,23 +401,137 @@ function Map({ stations, selectedStationId, onSelectStation, mapTheme = 'dark' }
         setPopupPosition({ x: point.x, y: point.y })
       })
 
+      map.on('contextmenu', (event) => {
+        event.preventDefault()
+        onAddPinRef.current?.({
+          id: Date.now(),
+          label: 'Ghim mới',
+          lat: event.lngLat.lat,
+          lng: event.lngLat.lng,
+        })
+      })
+
+      map.on('mouseenter', 'user-pins', () => {
+        map.getCanvas().style.cursor = 'pointer'
+      })
+
+      map.on('mouseleave', 'user-pins', () => {
+        map.getCanvas().style.cursor = ''
+      })
+
+      map.on('click', 'user-pins', (event) => {
+        const feature = event.features?.[0]
+        const id = feature?.properties?.id
+        if (id !== undefined) onRemovePinRef.current?.(Number(id))
+      })
+
       map.on('click', (event) => {
-        const features = map.queryRenderedFeatures(event.point, { layers: ['station-circles'] })
+        const features = map.queryRenderedFeatures(event.point, { layers: ['station-circles', 'user-pins', 'place-dots'] })
         if (!features.length) onSelectStationRef.current(null)
       })
+
+      let startTime = performance.now()
+      const animatePulse = (timestamp) => {
+        if (!mapRef.current || !map.getLayer('user-location-pulse')) return
+        const progress = ((timestamp - startTime) % 1600) / 1600
+        const radius = 16 + Math.sin(progress * Math.PI) * 12
+        const opacity = 0.18 + Math.cos(progress * Math.PI * 2) * 0.1
+        map.setPaintProperty('user-location-pulse', 'circle-radius', radius)
+        map.setPaintProperty('user-location-pulse', 'circle-opacity', Math.max(0.08, opacity))
+        pulseFrameRef.current = window.requestAnimationFrame(animatePulse)
+      }
+      pulseFrameRef.current = window.requestAnimationFrame(animatePulse)
     })
 
     return () => {
+      if (pulseFrameRef.current) window.cancelAnimationFrame(pulseFrameRef.current)
       map.remove()
       mapRef.current = null
     }
-  }, [])
+  }, [mapTheme])
 
   useEffect(() => {
     const map = mapRef.current
     if (!map?.getSource('stations')) return
     map.getSource('stations').setData(geoJson)
   }, [geoJson])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map?.getSource('places')) return
+    map.getSource('places').setData(placesGeoJson)
+  }, [placesGeoJson])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map?.getSource('selected-place')) return
+    map.getSource('selected-place').setData(selectedPlaceGeoJson)
+  }, [selectedPlaceGeoJson])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map?.getSource('user-location')) return
+    map.getSource('user-location').setData(userLocationGeoJson)
+  }, [userLocationGeoJson])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map?.getSource('user-pins')) return
+    map.getSource('user-pins').setData(userPinsGeoJson)
+  }, [userPinsGeoJson])
+
+  useEffect(() => {
+    const map = mapRef.current
+    const route = routes[0]
+    if (!map || !map.loaded()) return undefined
+
+    const routeData = route?.geometry?.coordinates
+      ? { type: 'Feature', geometry: route.geometry, properties: {} }
+      : null
+
+    if (!routeData) {
+      if (map.getLayer('route-best')) map.removeLayer('route-best')
+      if (map.getSource('route-best')) map.removeSource('route-best')
+      return undefined
+    }
+
+    if (map.getSource('route-best')) {
+      map.getSource('route-best').setData(routeData)
+    } else {
+      map.addSource('route-best', { type: 'geojson', data: routeData })
+      map.addLayer({
+        id: 'route-best',
+        type: 'line',
+        source: 'route-best',
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': '#c5a55a',
+          'line-width': 6,
+          'line-opacity': 0.9,
+          'line-blur': 0.2,
+        },
+      })
+    }
+
+    return () => {
+      if (!mapRef.current) return
+      if (map.getLayer('route-best')) map.removeLayer('route-best')
+      if (map.getSource('route-best')) map.removeSource('route-best')
+    }
+  }, [routes])
+
+
+  useEffect(() => {
+    const map = mapRef.current
+    const target = flyToTarget || flyToLocation
+    if (!map || !target) return
+    const { lat, lng, zoom = 14 } = target
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return
+    map.flyTo({ center: [lng, lat], zoom, speed: 0.85, curve: 1.35, essential: true })
+  }, [flyToLocation, flyToTarget])
 
   useEffect(() => {
     const map = mapRef.current
@@ -187,32 +546,30 @@ function Map({ stations, selectedStationId, onSelectStation, mapTheme = 'dark' }
     map.on('move', updatePopupPosition)
     map.on('zoom', updatePopupPosition)
     map.on('pitch', updatePopupPosition)
+    map.on('rotate', updatePopupPosition)
+    map.on('resize', updatePopupPosition)
 
     return () => {
       map.off('move', updatePopupPosition)
       map.off('zoom', updatePopupPosition)
       map.off('pitch', updatePopupPosition)
+      map.off('rotate', updatePopupPosition)
+      map.off('resize', updatePopupPosition)
     }
-  }, [selectedStation])
+  }, [selectedStation, selectedStation?.lat, selectedStation?.lng])
 
   useEffect(() => {
     const map = mapRef.current
     const station = stations.find((item) => item.id === selectedStationId)
     if (!map || !station) return
 
-    map.flyTo({
-      center: [station.lng, station.lat],
-      zoom: 12,
-      speed: 1.5,
-    })
-
     const point = map.project([station.lng, station.lat])
     setPopupPosition({ x: point.x, y: point.y })
-  }, [selectedStationId])
+  }, [selectedStationId, stations])
 
   return (
     <section className="map-wrap">
-      <div ref={containerRef} className="map-container" aria-label="Bản đồ ô nhiễm Đồng Nai" />
+      <div ref={containerRef} className="map-container" aria-label="Bản đồ Map Mát ở Sài Gòn" />
       <div className="map-vignette" />
       <div className="scanline" />
       {selectedStation && popupPosition && (

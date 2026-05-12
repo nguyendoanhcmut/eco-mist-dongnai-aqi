@@ -1,0 +1,298 @@
+import { API_CONFIG } from '../config.js';
+import { PROMPT_CHILL, PROMPT_MATDAY } from '../airdebtData.js';
+
+const MEMORY_KEY = 'mapmat_memory';
+const MAX_TOOL_ROUNDS = 3;
+
+export const AGENT_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'search_places',
+      description: 'Search for nearby places in Saigon by category or keyword.',
+      parameters: {
+        type: 'object',
+        properties: {
+          category: { type: 'string', description: 'Place category, e.g. restaurant, cafe, park, hospital, pharmacy.' },
+          keyword: { type: 'string', description: 'Optional place name or search keyword.' },
+          lat: { type: 'number', description: 'Latitude to search around.' },
+          lng: { type: 'number', description: 'Longitude to search around.' },
+          radius: { type: 'number', description: 'Search radius in meters.' }
+        },
+        required: []
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_route',
+      description: 'Get exactly one route from the user location to a destination. Ask/choose preference before calling: fastest or coolest.',
+      parameters: {
+        type: 'object',
+        properties: {
+          placeName: { type: 'string', description: 'Known place name to route to.' },
+          fromLat: { type: 'number' },
+          fromLng: { type: 'number' },
+          toLat: { type: 'number' },
+          toLng: { type: 'number' },
+          preference: { type: 'string', enum: ['fastest', 'coolest'], description: 'fastest for quickest route, coolest for the more comfortable route.' },
+          priority: { type: 'string', enum: ['fastest', 'coolest'], description: 'Alias for route preference.' },
+          mode: { type: 'string', enum: ['fastest', 'coolest'], description: 'Alias for route preference.' }
+        },
+        required: []
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_current_environment',
+      description: 'Get the current weather and air-quality context for the user or a coordinate.',
+      parameters: {
+        type: 'object',
+        properties: {
+          lat: { type: 'number' },
+          lng: { type: 'number' }
+        },
+        required: []
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'navigate_map',
+      description: 'Move the app map to a named place, select it, and draw route if available.',
+      parameters: {
+        type: 'object',
+        properties: {
+          placeName: { type: 'string', description: 'Name of the place to navigate to.' },
+          lat: { type: 'number' },
+          lng: { type: 'number' },
+          zoom: { type: 'number' },
+          preference: { type: 'string', enum: ['fastest', 'coolest'] },
+          priority: { type: 'string', enum: ['fastest', 'coolest'] },
+          mode: { type: 'string', enum: ['fastest', 'coolest'] }
+        },
+        required: []
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'remember_user_info',
+      description: 'Remember stable user information such as name, preferences, allergies, or travel habits.',
+      parameters: {
+        type: 'object',
+        properties: {
+          information: { type: 'string', description: 'The concise fact to remember about the user.' }
+        },
+        required: ['information']
+      }
+    }
+  }
+];
+
+function safeLocalStorage() {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  return window.localStorage;
+}
+
+function readUserMemory() {
+  try {
+    return safeLocalStorage()?.getItem(MEMORY_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeUserMemory(information) {
+  const fact = String(information || '').trim();
+  if (!fact) return { ok: false, error: 'Không có thông tin để ghi nhớ.' };
+
+  try {
+    const storage = safeLocalStorage();
+    if (!storage) return { ok: false, error: 'localStorage chưa sẵn sàng.' };
+    const current = storage.getItem(MEMORY_KEY) || '';
+    const lines = current.split('\n').map((line) => line.trim()).filter(Boolean);
+    if (!lines.includes(fact)) lines.push(fact);
+    const nextMemory = lines.join('\n');
+    storage.setItem(MEMORY_KEY, nextMemory);
+    return { ok: true, memory: nextMemory };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+function buildContext(context = {}) {
+  return [
+    context.mood ? `Mood người dùng: ${context.mood}` : '',
+    context.weather ? `Thời tiết/AQI: ${context.weather.temp}°C, ẩm ${context.weather.humidity}%, gió ${context.weather.wind_speed} m/s, AQI ${context.weather.aqi}, PM2.5 ${context.weather.pm25}` : '',
+    context.selectedPlace ? `Địa điểm đang chọn: ${context.selectedPlace.name} (${context.selectedPlace.description_vi || 'chưa có mô tả'})` : '',
+    context.routes?.length ? `Tuyến đang hiển thị: ${context.routes.slice(0, 1).map((route) => `${route.label} ${route.durationText}, ${route.distanceText}, độ dễ chịu ${route.comfortScore || 'demo'}/100`).join('; ')}` : '',
+    context.places?.length ? `Địa điểm vừa tìm: ${context.places.slice(0, 5).map((place) => place.name).join(', ')}` : ''
+  ].filter(Boolean).join('\n');
+}
+
+function buildSystemPrompt(context = {}, personaMode = 'chill') {
+  const contextText = buildContext(context);
+  const personaPrompt = personaMode === 'matday' ? PROMPT_MATDAY : PROMPT_CHILL;
+  const memory = readUserMemory();
+  const now = new Date();
+  const timeStr = now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  const hour = now.getHours();
+  let timeHint = '';
+
+  if (hour >= 6 && hour < 11) timeHint = 'Buổi sáng, nắng nhẹ, hợp đi bộ.';
+  else if (hour >= 11 && hour < 14) timeHint = 'Giữa trưa, nắng gắt, UV cao, nên indoor.';
+  else if (hour >= 14 && hour < 17) timeHint = 'Chiều, nắng giảm dần, thoáng hơn.';
+  else if (hour >= 17 && hour < 20) timeHint = 'Chiều tối, mát mẻ, lý tưởng để ra ngoài.';
+  else if (hour >= 20 && hour < 23) timeHint = 'Tối, mát và thoáng.';
+  else timeHint = 'Khuya rồi, nên nghỉ ngơi.';
+
+  return `${personaPrompt}
+
+Thời gian hiện tại: ${timeStr}. ${timeHint}
+
+Thông tin đã nhớ về người dùng:
+${memory || 'Chưa có thông tin đã lưu.'}
+
+Ngữ cảnh app hiện tại:
+${contextText || 'Chưa có dữ liệu, trả lời thật thà.'}`;
+}
+
+function normalizeHistory(history = []) {
+  return history.slice(-8).map((message) => ({ role: message.role, content: message.content }));
+}
+
+function parseToolArgs(rawArgs) {
+  if (!rawArgs) return {};
+  if (typeof rawArgs === 'object') return rawArgs;
+  try {
+    return JSON.parse(rawArgs);
+  } catch {
+    return {};
+  }
+}
+
+async function callAppTool(callbacks = {}, toolName, args) {
+  if (typeof callbacks.onToolAction === 'function') return callbacks.onToolAction(toolName, args);
+  if (typeof callbacks[toolName] === 'function') return callbacks[toolName](args);
+
+  const camelName = toolName.replace(/_([a-z])/g, (_, char) => char.toUpperCase());
+  if (typeof callbacks[camelName] === 'function') return callbacks[camelName](args);
+
+  return null;
+}
+
+function fallbackToolResult(toolName, args, context = {}) {
+  if (toolName === 'search_places') {
+    return {
+      ok: true,
+      source: 'context',
+      places: (context.places || []).filter((place) => {
+        const keyword = (args.keyword || args.category || '').toLowerCase();
+        if (!keyword) return true;
+        return place.name?.toLowerCase().includes(keyword) || place.type?.toLowerCase().includes(keyword);
+      }).slice(0, 8)
+    };
+  }
+
+  if (toolName === 'get_route') {
+    return { ok: true, source: 'context', routes: context.routes || [], selectedPlace: context.selectedPlace || null };
+  }
+
+  if (toolName === 'get_current_environment') {
+    return { ok: true, source: 'context', weather: context.weather || null };
+  }
+
+  if (toolName === 'navigate_map') {
+    return { ok: false, error: 'Không có callback điều hướng bản đồ trong app.' };
+  }
+
+  return { ok: false, error: `Tool không được hỗ trợ: ${toolName}` };
+}
+
+export async function executeToolCall(toolName, args = {}, callbacks = {}, context = {}) {
+  if (toolName === 'remember_user_info') return writeUserMemory(args.information || args.fact || args.note);
+
+  const appResult = await callAppTool(callbacks, toolName, args);
+  if (appResult !== null && appResult !== undefined) return { ok: true, result: appResult };
+
+  return fallbackToolResult(toolName, args, context);
+}
+
+async function requestChatCompletion(messages, options = {}) {
+  const response = await fetch(API_CONFIG.cliProxy, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${API_CONFIG.cliProxyKey}` },
+    body: JSON.stringify({
+      model: API_CONFIG.cliModel,
+      messages,
+      ...(options.tools === false ? {} : { tools: AGENT_TOOLS, tool_choice: 'auto' }),
+      temperature: options.temperature ?? 0.85,
+      max_tokens: options.maxTokens ?? 1200
+    })
+  });
+  if (!response.ok) throw new Error(`CLIProxy trả mã ${response.status}`);
+  return response.json();
+}
+
+export async function compactHermesHistory(history = []) {
+  if (!history.length) return '';
+  const transcript = history.map((message) => `${message.role}: ${message.content}`).join('\n');
+  const data = await requestChatCompletion([
+    { role: 'system', content: 'Summarize this conversation in Vietnamese, 3-4 sentences max' },
+    { role: 'user', content: transcript }
+  ], { tools: false, temperature: 0.2, maxTokens: 450 });
+  return data.choices?.[0]?.message?.content?.trim() || 'Cuộc trò chuyện cũ đã được rút gọn nhưng không có tóm tắt chi tiết.';
+}
+
+export async function sendHermesMessage(userMessage, history = [], context = {}, callbacks = {}, personaMode = 'chill') {
+  const messages = [
+    { role: 'system', content: buildSystemPrompt(context, personaMode) },
+    ...normalizeHistory(history),
+    { role: 'user', content: userMessage }
+  ];
+
+  try {
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+      const data = await requestChatCompletion(messages);
+      const assistantMessage = data.choices?.[0]?.message || {};
+      const toolCalls = assistantMessage.tool_calls || [];
+
+      if (!toolCalls.length) {
+        return assistantMessage.content?.trim() || 'Hermes bị khựng một nhịp. Nhắn lại ngắn hơn giúp tôi nhé.';
+      }
+
+      if (round === MAX_TOOL_ROUNDS) {
+        return 'Tôi gọi tool hơi nhiều nên dừng lại để tránh vòng lặp. Bạn nhắn lại yêu cầu cụ thể hơn nhé.';
+      }
+
+      messages.push({
+        role: 'assistant',
+        content: assistantMessage.content || '',
+        tool_calls: toolCalls
+      });
+
+      for (const toolCall of toolCalls) {
+        const toolName = toolCall.function?.name;
+        const args = parseToolArgs(toolCall.function?.arguments);
+        const result = await executeToolCall(toolName, args, callbacks, context);
+        messages.push({
+          role: 'tool',
+          tool_call_id: toolCall.id,
+          name: toolName,
+          content: JSON.stringify(result)
+        });
+      }
+    }
+
+    return 'Hermes chưa chốt được câu trả lời sau khi gọi tool. Thử lại giúp tôi nhé.';
+  } catch (error) {
+    const weather = context.weather ? `AQI ${context.weather.aqi}, ${context.weather.temp}°C` : 'chưa có dữ liệu thời tiết live';
+    return `CLIProxy đang ngủ quên: ${error.message}. Dữ liệu hiện có: ${weather}. Hỏi lại sau một nhịp nhé.`;
+  }
+}

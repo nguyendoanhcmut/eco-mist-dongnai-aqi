@@ -101,3 +101,9 @@
 }
 
 .maplibregl-ctrl button span { filter: invert(1); }
+
+@keyframes user-pulse {
+  0% { opacity: 0.6; }
+  50% { opacity: 0.2; }
+  100% { opacity: 0.6; }
+}

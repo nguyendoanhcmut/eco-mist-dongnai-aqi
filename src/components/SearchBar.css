@@ -1,0 +1,110 @@
+.search-bar {
+  position: fixed;
+  top: 62px;
+  left: 50%;
+  z-index: 9;
+  width: min(480px, calc(100vw - 400px));
+  transform: translateX(-50%);
+  color: #e2e8f0;
+}
+
+.search-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.76);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 18px 60px rgba(2, 6, 23, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.search-icon {
+  color: #c5a55a;
+  font-size: 1.1rem;
+  font-weight: 900;
+}
+
+.search-input-wrap input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  color: #f8fafc;
+  background: transparent;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.search-input-wrap input::placeholder {
+  color: rgba(226, 232, 240, 0.58);
+}
+
+.search-loading {
+  color: #c5a55a;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.search-results {
+  margin-top: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 18px;
+  background: rgba(15, 23, 42, 0.86);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 22px 70px rgba(2, 6, 23, 0.42);
+}
+
+.search-results button {
+  display: block;
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  color: #e2e8f0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.search-results button:hover,
+.search-results button:focus-visible {
+  background: rgba(197, 165, 90, 0.14);
+  outline: none;
+}
+
+.search-results button:last-child {
+  border-bottom: 0;
+}
+
+.search-results strong,
+.search-results span {
+  display: block;
+}
+
+.search-results strong {
+  margin-bottom: 3px;
+  color: #fef3c7;
+  font-size: 0.88rem;
+}
+
+.search-results span,
+.search-empty {
+  color: #94a3b8;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.search-empty {
+  padding: 12px 14px;
+}
+
+@media (max-width: 760px) {
+  .search-bar {
+    top: 62px;
+    width: calc(100vw - 20px);
+  }
+}

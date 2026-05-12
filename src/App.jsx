@@ -1,10 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Map from './components/Map'
 import Dashboard from './components/Dashboard'
+import AgentChat from './components/AgentChat'
+import SearchBar from './components/SearchBar'
 import { fetchAqi } from './api/fetchAqi'
 import { stations } from './data/stations'
+import { searchPlaces } from './services/placesService.js'
+import { getAlternativeRoutes } from './services/routeService.js'
+import { getWeather } from './services/weatherService.js'
+import { HCM_PLACES } from './data/hcmPlaces.js'
+import { getUserLocation, USER_LOCATION, HCM_CENTER } from './config.js'
 
 const REFRESH_INTERVAL_MS = 180000
+const MEMORY_KEY = 'mapmat_memory'
+const PINS_KEY = 'mapmat_pins'
 
 function getAqiStatus(aqi) {
   if (aqi > 150) return 'unhealthy'
@@ -12,16 +21,32 @@ function getAqiStatus(aqi) {
   return 'good'
 }
 
+function routePreferenceFromArgs(args = {}) {
+  const raw = `${args.preference || ''} ${args.priority || ''} ${args.mode || ''}`.toLowerCase()
+  if (raw.includes('mát') || raw.includes('mat') || raw.includes('cool') || raw.includes('thoáng') || raw.includes('thoang')) return 'coolest'
+  return 'fastest'
+}
+
 function App() {
   const [liveAqi, setLiveAqi] = useState({})
-  const [apiStatus, setApiStatus] = useState('loading')
+  const [, setApiStatus] = useState('loading')
   const [isFetching, setIsFetching] = useState(true)
   const [selectedStationId, setSelectedStationId] = useState(null)
   const [mapTheme, setMapTheme] = useState('dark')
+  const [places, setPlaces] = useState(HCM_PLACES)
+  const [selectedPlace, setSelectedPlace] = useState(null)
+  const [routes, setRoutes] = useState([])
+  const [weather, setWeather] = useState(null)
+  const [userLocation, setUserLocation] = useState(USER_LOCATION)
+  const [flyToLocation, setFlyToLocation] = useState(null)
+  const [userMemory, setUserMemory] = useState(() => window.localStorage.getItem(MEMORY_KEY) || '')
+  const [userPins, setUserPins] = useState(() => {
+    try { return JSON.parse(window.localStorage.getItem(PINS_KEY) || '[]') } catch { return [] }
+  })
 
   const liveStations = useMemo(() => stations.filter((station) => station.live), [])
 
-  const loadLiveAqi = async () => {
+  const loadLiveAqi = useCallback(async () => {
     setIsFetching(true)
 
     try {
@@ -33,14 +58,47 @@ function App() {
     } finally {
       setIsFetching(false)
     }
-  }
+  }, [liveStations])
 
   useEffect(() => {
-    loadLiveAqi()
+    const startupId = window.setTimeout(loadLiveAqi, 0)
     const intervalId = window.setInterval(loadLiveAqi, REFRESH_INTERVAL_MS)
 
-    return () => window.clearInterval(intervalId)
+    return () => {
+      window.clearTimeout(startupId)
+      window.clearInterval(intervalId)
+    }
+  }, [loadLiveAqi])
+
+  useEffect(() => {
+    let active = true
+    getUserLocation().then((location) => {
+      if (active) setUserLocation(location)
+    })
+    return () => { active = false }
   }, [])
+
+  useEffect(() => {
+    let active = true
+    getWeather(userLocation.lat, userLocation.lng).then((nextWeather) => {
+      if (active) setWeather(nextWeather)
+    })
+    return () => { active = false }
+  }, [userLocation])
+
+  useEffect(() => {
+    let active = true
+    searchPlaces('restaurant', userLocation.lat, userLocation.lng, 2600).then((result) => {
+      if (!active) return
+      const mergedPlaces = [...HCM_PLACES]
+      result.places.forEach((place) => {
+        if (!mergedPlaces.some((item) => item.id === place.id)) mergedPlaces.push(place)
+      })
+      setPlaces(mergedPlaces)
+      setSelectedPlace((currentPlace) => currentPlace || mergedPlaces[0] || null)
+    })
+    return () => { active = false }
+  }, [userLocation])
 
   const mergedStations = useMemo(() => stations.map((station) => {
     const realtime = liveAqi[station.id]
@@ -55,21 +113,154 @@ function App() {
       ...station,
       aqi: realtime.aqi,
       pm25: realtime.pm25 ?? station.pm25,
-      pm10: realtime.pm10,
+      pm10: realtime.pm10 ?? station.pm10,
+      temp: realtime.temp ?? station.temp,
+      wind: realtime.wind ?? station.wind,
       status,
-      spray: realtime.aqi > 150,
       realtimeLoaded: true,
-      reason: `Dữ liệu realtime Open-Meteo: AQI ${realtime.aqi}, PM2.5 ${realtime.pm25 ?? 'N/A'}, PM10 ${realtime.pm10 ?? 'N/A'}`,
+      reason: `Open-Meteo realtime nè: AQI ${realtime.aqi}, PM2.5 ${realtime.pm25 ?? 'đang đo'}, nhiệt ${realtime.temp ?? station.temp}°C, gió ${realtime.wind ?? station.wind} km/h`,
     }
   }), [liveAqi])
+
+  const savePins = useCallback((nextPins) => {
+    window.localStorage.setItem(PINS_KEY, JSON.stringify(nextPins))
+    return nextPins
+  }, [])
+
+  const addPin = useCallback((pin) => {
+    setUserPins((currentPins) => savePins([...currentPins, pin]))
+  }, [savePins])
+
+  const removePin = useCallback((pinId) => {
+    setUserPins((currentPins) => savePins(currentPins.filter((pin) => pin.id !== pinId)))
+  }, [savePins])
+
+
+
+  const handleSelectPlace = useCallback(async (place, preference = 'fastest') => {
+    if (!place) return
+    setSelectedPlace(place)
+    setFlyToLocation({ lat: place.lat, lng: place.lng, zoom: 15, id: place.id })
+    const nextRoutes = await getAlternativeRoutes(place.lat, place.lng, userLocation.lat, userLocation.lng, preference)
+    setRoutes(nextRoutes.slice(0, 1))
+  }, [userLocation])
+
+  const handleSearchSelect = useCallback((location) => {
+    const pin = {
+      id: `search-${location.id || Date.now()}`,
+      label: location.name || location.label || 'Điểm đã tìm',
+      lat: location.lat,
+      lng: location.lng,
+    }
+    setFlyToLocation({ lat: location.lat, lng: location.lng, zoom: 15, id: pin.id })
+    setSelectedPlace({
+      id: pin.id,
+      name: pin.label,
+      type: 'search',
+      lat: location.lat,
+      lng: location.lng,
+      description_vi: 'Địa điểm được chọn từ thanh tìm kiếm.',
+    })
+    setUserPins((currentPins) => {
+      const withoutSamePin = currentPins.filter((item) => item.id !== pin.id)
+      return savePins([...withoutSamePin, pin].slice(-12))
+    })
+  }, [savePins])
+
+  const drawRoutes = useCallback(async (place = selectedPlace, preference = 'fastest') => {
+    const target = place || places[0]
+    if (!target) return []
+    setSelectedPlace(target)
+    const nextRoutes = await getAlternativeRoutes(target.lat, target.lng, userLocation.lat, userLocation.lng, preference)
+    const singleRoute = nextRoutes.slice(0, 1)
+    setRoutes(singleRoute)
+    return singleRoute
+  }, [places, selectedPlace, userLocation])
+
+  const navigateMap = useCallback(async ({ placeName, lat, lng, preference } = {}) => {
+    const normalized = placeName?.trim().toLowerCase()
+    const match = normalized
+      ? places.find((place) => place.name.toLowerCase().includes(normalized) || normalized.includes(place.name.toLowerCase()))
+      : null
+
+    if (match) {
+      setSelectedPlace(match)
+      setFlyToLocation({ lat: match.lat, lng: match.lng, zoom: 15, id: match.id })
+      const nextRoutes = await drawRoutes(match, preference || 'fastest')
+      return { selectedPlace: match, routes: nextRoutes }
+    }
+
+    if (lat && lng) {
+      const manualPlace = { id: `agent-${lat}-${lng}`, name: placeName || 'Điểm Map Mát chọn', type: 'restaurant', lat, lng, description_vi: 'Điểm được chọn từ cuộc trò chuyện.' }
+      setSelectedPlace(manualPlace)
+      setFlyToLocation({ lat: manualPlace.lat, lng: manualPlace.lng, zoom: 15, id: manualPlace.id })
+      const nextRoutes = await drawRoutes(manualPlace, preference || 'fastest')
+      return { selectedPlace: manualPlace, routes: nextRoutes }
+    }
+
+    return { ok: false, error: 'Không tìm thấy địa điểm trên bản đồ hiện tại.' }
+  }, [drawRoutes, places])
+
+  const toolCallbacks = useMemo(() => ({
+    async search_places(args = {}) {
+      const category = args.category || 'restaurant'
+      const result = await searchPlaces(category, args.lat || userLocation.lat, args.lng || userLocation.lng, args.radius || 2600)
+      setPlaces(result.places)
+      setSelectedPlace(result.places[0] || null)
+      if (result.places[0]) setFlyToLocation({ lat: result.places[0].lat, lng: result.places[0].lng, zoom: 15, id: result.places[0].id })
+      return result
+    },
+    async get_route(args = {}) {
+      const target = args.placeName
+        ? places.find((place) => place.name.toLowerCase().includes(args.placeName.toLowerCase()))
+        : selectedPlace
+      const toLat = args.toLat || target?.lat
+      const toLng = args.toLng || target?.lng
+      if (!toLat || !toLng) return { ok: false, error: 'Chưa có điểm đến để tính đường.' }
+      const preference = routePreferenceFromArgs(args)
+      const nextRoutes = await getAlternativeRoutes(toLat, toLng, args.fromLat || userLocation.lat, args.fromLng || userLocation.lng, preference)
+      const singleRoute = nextRoutes.slice(0, 1)
+      setRoutes(singleRoute)
+      if (target) {
+        setSelectedPlace(target)
+        setFlyToLocation({ lat: toLat, lng: toLng, zoom: 15, id: target.id })
+      }
+      return { routes: singleRoute, selectedPlace: target || null, preference }
+    },
+    async navigate_map(args = {}) {
+      return navigateMap({ ...args, preference: routePreferenceFromArgs(args) })
+    },
+    async get_current_environment(args = {}) {
+      const nextWeather = await getWeather(args.lat || userLocation.lat, args.lng || userLocation.lng)
+      setWeather(nextWeather)
+      return nextWeather
+    },
+    remember_user_info(args = {}) {
+      const fact = String(args.information || args.fact || args.note || '').trim()
+      if (!fact) return { ok: false, error: 'Không có thông tin để ghi nhớ.' }
+      const lines = userMemory.split('\n').map((line) => line.trim()).filter(Boolean)
+      if (!lines.includes(fact)) lines.push(fact)
+      const nextMemory = lines.join('\n')
+      window.localStorage.setItem(MEMORY_KEY, nextMemory)
+      setUserMemory(nextMemory)
+      return { ok: true, memory: nextMemory }
+    },
+  }), [navigateMap, places, selectedPlace, userMemory, userLocation])
+
+  const appContext = useMemo(() => ({
+    places,
+    selectedPlace,
+    routes,
+    weather,
+    userMemory,
+    userLocation,
+    mapCenter: userLocation ? [userLocation.lng, userLocation.lat] : HCM_CENTER,
+  }), [places, selectedPlace, routes, weather, userMemory, userLocation])
 
   return (
     <div className="app-shell">
       <Dashboard
         stations={mergedStations}
-        apiStatus={isFetching ? 'loading' : apiStatus}
-        selectedStationId={selectedStationId}
-        onSelectStation={setSelectedStationId}
         mapTheme={mapTheme}
         setMapTheme={setMapTheme}
       />
@@ -77,14 +268,26 @@ function App() {
         <div className="realtime-loading" role="status">⏳ Đang tải dữ liệu realtime...</div>
       )}
       <main className="map-stage">
+        <SearchBar onSelectLocation={handleSearchSelect} />
         <Map
           key={mapTheme}
           stations={mergedStations}
           selectedStationId={selectedStationId}
           onSelectStation={setSelectedStationId}
           mapTheme={mapTheme}
+          routes={routes}
+          places={places}
+          selectedPlace={selectedPlace}
+          onSelectPlace={handleSelectPlace}
+          userLocation={userLocation}
+          userPins={userPins}
+          onAddPin={addPin}
+          onRemovePin={removePin}
+          flyToLocation={flyToLocation}
+          flyToTarget={flyToLocation}
         />
       </main>
+      <AgentChat appContext={appContext} toolCallbacks={toolCallbacks} />
     </div>
   )
 }
