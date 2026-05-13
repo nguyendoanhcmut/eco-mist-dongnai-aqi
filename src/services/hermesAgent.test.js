@@ -409,10 +409,96 @@ test('hungry cool-place recommendation prefers comfortable food and hides raw co
     assert.equal(routeCallbackCount, 0);
     assert.equal(navigateCallbackCount, 0);
     assert.doesNotMatch(reply, /\b10\.\d+\s*,\s*106\.\d+\b/);
+    assert.doesNotMatch(reply, /Tính từ vị trí cố định|vị trí cố định/i);
     assert.doesNotMatch(reply, /Đường Phạm Ngọc Thạch/);
     assert.match(reply, /Quán Bụi Original|Propaganda Vietnamese Bistro|Cục Gạch Quán/);
-    assert.match(reply, /ăn|đồ ăn|món|máy lạnh|trong nhà|mát|tránh nắng|sân vườn/i);
+    assert.match(reply, /đói|ăn|đồ ăn|món|máy lạnh|trong nhà|mát|tránh nắng|sân vườn/i);
     assert.match(reply, /mới vẽ tuyến/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('recommendation reply sanitizes coordinate-bearing userLocation labels', async () => {
+  const originalFetch = globalThis.fetch;
+  let routeCallbackCount = 0;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic recommendation');
+  };
+
+  const places = [
+    { id: 'quan-bui-original', name: 'Quán Bụi Original', type: 'restaurant', district: 'Quận 3', lat: 10.7839, lng: 106.6907, tags: ['cơm Việt', 'máy lạnh'], description_vi: 'Món Việt dễ chọn trong khu nhiều cây, phù hợp ghé ăn rồi đi tiếp qua các tuyến rợp bóng.' },
+    { id: 'propaganda-saigon', name: 'Propaganda Vietnamese Bistro', type: 'restaurant', district: 'Quận 1', lat: 10.7831, lng: 106.6994, tags: ['món Việt', 'trong nhà'], description_vi: 'Quán món Việt gần Nhà thờ Đức Bà, hợp ăn trưa tránh nắng.' },
+    { id: 'the-workshop', name: 'The Workshop Coffee', type: 'cafe', district: 'Quận 1', lat: 10.7750, lng: 106.7043, tags: ['specialty', 'trong nhà'], description_vi: 'Cà phê specialty trong nhà, hợp trú nắng ở trung tâm.' },
+  ];
+
+  try {
+    const reply = await sendHermesMessage(
+      'gợi ý chỗ ăn mát gần đây',
+      [],
+      {
+        places,
+        userLocation: {
+          lat: 10.7769,
+          lng: 106.7009,
+          label: 'Bạn đang ở quanh Quận 1, Sài Gòn (10.7769,106.7009)',
+        },
+      },
+      {
+        async get_route() {
+          routeCallbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+      },
+    );
+
+    assert.equal(routeCallbackCount, 0);
+    assert.doesNotMatch(reply, /\b10\.7769\s*,\s*106\.7009\b/);
+    assert.doesNotMatch(reply, /\(10\.7769,106\.7009\)/);
+    assert.doesNotMatch(reply, /Tính từ vị trí cố định|vị trí cố định/i);
+    assert.match(reply, /quanh vị trí hiện tại|khu trung tâm/i);
+    assert.match(reply, /ăn|mát|trong nhà|tránh nắng|máy lạnh/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('too-vague recommendation prompt asks a friendly clarification without routing', async () => {
+  const originalFetch = globalThis.fetch;
+  let routeCallbackCount = 0;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic clarification');
+  };
+
+  const places = [
+    { ...DESTINATION_A, type: 'park', district: 'Quận 1', tags: ['cây xanh'], description_vi: 'Công viên nhiều bóng mát.' },
+    { ...DESTINATION_B, type: 'park', district: 'Quận 3', tags: ['trung tâm'], description_vi: 'Mảng xanh trung tâm.' },
+    { id: 'the-workshop', name: 'The Workshop Coffee', type: 'cafe', district: 'Quận 1', lat: 10.7750, lng: 106.7043, tags: ['trong nhà'], description_vi: 'Cà phê trong nhà.' },
+  ];
+
+  try {
+    const reply = await sendHermesMessage(
+      'gợi ý cho mình đi',
+      [],
+      {
+        places,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {
+        async get_route() {
+          routeCallbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+      },
+    );
+
+    assert.equal(routeCallbackCount, 0);
+    assert.match(reply, /muốn|ưu tiên|nghiêng/i);
+    assert.match(reply, /ăn|cà phê|đi dạo|trong nhà|mát/i);
+    assert.doesNotMatch(reply, /1\.\s+\*\*.+\*\*/);
+    assert.equal(reply.split(/[.!?。]/).filter((part) => part.trim()).length <= 2, true);
   } finally {
     globalThis.fetch = originalFetch;
   }

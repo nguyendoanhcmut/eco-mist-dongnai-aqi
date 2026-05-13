@@ -5,10 +5,11 @@ import { normalizeRoutePreference, normalizeRouteText, normalizeRouteToolArgs } 
 const MEMORY_KEY = 'mapmat_memory';
 const MAX_TOOL_ROUNDS = 3;
 const FIXED_USER_LOCATION = { lat: 10.7769, lng: 106.7009 };
+const FOOD_CAPABLE_PLACE_TYPES = new Set(['restaurant', 'cafe', 'mall']);
 const RECOMMENDATION_FLOW_RULES = `LUỒNG GỢI Ý:
 - Khi user hỏi gợi ý chỗ/area ở HCMC, gom sở thích qua nhiều lượt: xanh/mát/yên, cà phê/ăn uống, khoảng cách, quận, thời điểm.
 - Dùng ngữ cảnh địa điểm HCMC và vị trí cố định lat=10.7769,lng=106.7009; không hỏi browser/current location.
-- Trả lời bằng ít nhất 2 gợi ý phù hợp, kèm lý do ngắn gắn với sở thích user.
+- Trả lời thân thiện, tự nhiên bằng gợi ý phù hợp, kèm lý do ngắn gắn với sở thích user.
 - Không in tọa độ lat/lng thô trong câu trả lời trừ khi user hỏi rõ tọa độ.
 - Chưa gọi get_route/navigate_map và chưa vẽ tuyến trong pha gợi ý.
 - Chỉ khi user xác nhận rõ như ok/chốt/đi gợi ý 1/chọn chỗ đó thì mới resolve đúng gợi ý và gọi get_route từ vị trí cố định.`;
@@ -231,6 +232,25 @@ function includesAny(text = '', keywords = []) {
   return keywords.some((keyword) => text.includes(keyword));
 }
 
+function userAskedForCoordinates(message = '') {
+  const normalized = normalizeSearchText(message);
+  return includesAny(normalized, ['toa do', 'kinh do', 'vi do', 'lat', 'lng', 'longitude', 'latitude', 'coordinates', 'coordinate']);
+}
+
+function sanitizeVisibleReply(reply = '', userMessage = '') {
+  const text = String(reply || '').trim();
+  if (!text || userAskedForCoordinates(userMessage)) return text;
+
+  return text
+    .replace(/\s*\(\s*-?\d{1,3}(?:\.\d{3,})\s*,\s*-?\d{1,3}(?:\.\d{3,})\s*\)/g, '')
+    .replace(/\b-?\d{1,3}(?:\.\d{3,})\s*,\s*-?\d{1,3}(?:\.\d{3,})\b/g, '')
+    .replace(/\b(?:lat|latitude|lng|long|longitude|vĩ độ|kinh độ)\s*[:=]\s*-?\d{1,3}(?:\.\d+)?\s*,?\s*/gi, '')
+    .replace(/\bTính từ vị trí cố định\b\s*/gi, '')
+    .replace(/\s+([,.!?;:])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 function findPlaceMention(message = '', context = {}) {
   const normalized = normalizeSearchText(message);
   return (context.places || [])
@@ -292,9 +312,38 @@ function hasEarlierRecommendationIntent(history = []) {
   return history.some((message) => message.role === 'user' && isRecommendationIntent(message.content));
 }
 
+function isFoodIntent(message = '') {
+  const normalized = normalizeSearchText(message);
+  return /(?:^|\s)an(?:\s|$)/.test(normalized)
+    || includesAny(normalized, [
+      'doi',
+      'lot da',
+      'an gi',
+      'an ko',
+      'an khong',
+      'an uong',
+      'do an',
+      'cho an',
+      'quan an',
+      'nha hang',
+      'mon ',
+      'food',
+      'restaurant',
+      'com ',
+      'pho ',
+      'bun ',
+      'bua ',
+      'trua',
+      'bua toi',
+      'an toi',
+      'snack',
+    ]);
+}
+
 function isRecommendationIntent(message = '') {
   const normalized = normalizeSearchText(message);
   if (isRouteIntent(message)) return false;
+  if (isFoodIntent(normalized)) return true;
 
   return includesAny(normalized, [
     'goi y',
@@ -315,7 +364,7 @@ function isRecommendationIntent(message = '') {
 function isRecommendationContinuation(userMessage = '', history = []) {
   if (!hasEarlierRecommendationIntent(history)) return false;
   const normalized = normalizeSearchText(userMessage);
-  return includesAny(normalized, ['xanh', 'mat', 'thoang', 'yen', 'ca phe', 'an', 'di bo', 'di dao', 'gan', 'xa', 'quan', 'trong nha', 'ngoai troi']);
+  return includesAny(normalized, ['xanh', 'mat', 'thoang', 'yen', 'ca phe', 'an', 'doi', 'lot da', 'quan an', 'di bo', 'di dao', 'gan', 'xa', 'quan', 'trong nha', 'ngoai troi']);
 }
 
 function isConfirmationIntent(message = '') {
@@ -373,28 +422,7 @@ function distanceKm(first, second) {
 }
 
 function inferRecommendationPreferences(preferenceText = '') {
-  const wantsFood = /(?:^|\s)an(?:\s|$)/.test(preferenceText)
-    || includesAny(preferenceText, [
-      'doi',
-      'an ko',
-      'an khong',
-      'an uong',
-      'do an',
-      'cho an',
-      'quan an',
-      'nha hang',
-      'mon ',
-      'food',
-      'restaurant',
-      'com ',
-      'pho ',
-      'bun ',
-      'bua ',
-      'trua',
-      'bua toi',
-      'an toi',
-      'snack',
-    ]);
+  const wantsFood = isFoodIntent(preferenceText);
 
   return {
     cafe: includesAny(preferenceText, ['ca phe', 'cafe', 'coffee']),
@@ -405,6 +433,43 @@ function inferRecommendationPreferences(preferenceText = '') {
     river: includesAny(preferenceText, ['ven song', 'ven ho', 'song', 'ho ', 'gio']),
     near: includesAny(preferenceText, ['gan toi', 'quanh day', 'gan day', 'gan nha', 'khong xa']),
   };
+}
+
+function isFoodCapablePlace(place) {
+  return FOOD_CAPABLE_PLACE_TYPES.has(place?.type);
+}
+
+function isStreetOrSceneryIntent(preferenceText = '') {
+  return includesAny(preferenceText, [
+    'di bo',
+    'di dao',
+    'duong xanh',
+    'duong mat',
+    'pho di bo',
+    'tuyen',
+    'street',
+    'route scenery',
+    'canh dep',
+    'ngam canh',
+  ]);
+}
+
+function isTooVagueRecommendationRequest(userMessage = '', history = []) {
+  if (isRecommendationContinuation(userMessage, history)) return false;
+  const normalizedMessage = normalizeSearchText(userMessage).trim();
+  const remainingMeaning = normalizedMessage
+    .replace(/\b(goi y|de xuat|recommend|suggest|cho nao|nen di dau|di dau|gan toi|quanh day|co|khong|ko|cho|minh|toi|em|anh|chi|di|voi|nhe|giup|duoc)\b/g, '')
+    .replace(/\s+/g, '');
+  if (!remainingMeaning) return true;
+
+  const preferenceText = conversationPreferenceText(userMessage, history);
+  const preferences = inferRecommendationPreferences(preferenceText);
+  return !preferences.food
+    && !preferences.cafe
+    && !preferences.green
+    && !preferences.quiet
+    && !preferences.indoor
+    && !preferences.river;
 }
 
 function scoreRecommendationPlace(place, preferences, preferenceText, userLocation) {
@@ -420,7 +485,7 @@ function scoreRecommendationPlace(place, preferences, preferenceText, userLocati
   if (preferences.cafe && place.type === 'cafe') score += 14;
   if (preferences.food && place.type === 'restaurant') score += 22;
   if (preferences.food && ['cafe', 'mall'].includes(place.type)) score += 8;
-  if (preferences.food && ['park', 'greenway'].includes(place.type)) score -= 18;
+  if (preferences.food && !isFoodCapablePlace(place)) score -= 24;
   if (preferences.green && !preferences.food && ['park', 'greenway'].includes(place.type)) score += 12;
   if (preferences.indoor && ['cafe', 'coworking', 'mall', 'restaurant'].includes(place.type)) score += 8;
   if (preferences.river && includesAny(placeText, ['ven song', 'ven ho', 'kenh', 'ho ', 'gio'])) score += 8;
@@ -443,6 +508,8 @@ function buildRecommendationReason(place, preferences, userLocation) {
   const placeText = normalizeSearchText([place.type, ...(place.tags || []), place.description_vi].filter(Boolean).join(' '));
   const reasons = [];
   if (preferences.food && place.type === 'restaurant') reasons.push('có đồ ăn tiện ghé');
+  if (preferences.food && place.type === 'mall') reasons.push('có nhiều lựa chọn ăn uống trong nhà');
+  if (preferences.food && place.type === 'cafe') reasons.push('có thể lót dạ nhẹ và ngồi mát');
   if (preferences.green && includesAny(placeText, ['xanh', 'cay', 'mat', 'bong', 'cong vien', 'di bo', 'di dao'])) reasons.push('hợp gu xanh/mát');
   if (preferences.food && includesAny(placeText, ['may lanh', 'trong nha', 'tranh nang', 'san vuon', 'thoang'])) reasons.push('ngồi ăn đỡ nóng hơn');
   if (preferences.quiet && includesAny(placeText, ['yen', 'thoang', 'san vuon', 'it'])) reasons.push('đỡ ồn và thoáng hơn');
@@ -451,10 +518,29 @@ function buildRecommendationReason(place, preferences, userLocation) {
   if (preferences.river && includesAny(placeText, ['ven song', 'ven ho', 'kenh', 'gio'])) reasons.push('có khoảng thoáng/gió');
 
   const km = distanceKm(userLocation, place);
-  if (Number.isFinite(km) && km < 3) reasons.push('khá gần vị trí cố định');
+  if (Number.isFinite(km) && km < 3) reasons.push('khá gần vị trí hiện tại');
   if (!reasons.length && place.description_vi) reasons.push(place.description_vi.split(/[,.]/)[0].toLowerCase());
 
   return reasons.slice(0, 2).join(', ');
+}
+
+function recommendationIntro(preferences) {
+  if (preferences.food && (preferences.green || preferences.indoor)) {
+    return 'Nghe bạn đang đói và muốn chỗ ăn ngồi mát/dễ chịu, mình chọn vài điểm quanh vị trí hiện tại ở khu trung tâm:';
+  }
+  if (preferences.food) {
+    return 'Nghe bạn đang đói, mình chọn vài chỗ ăn quanh vị trí hiện tại ở khu trung tâm:';
+  }
+  if (preferences.cafe && (preferences.green || preferences.quiet)) {
+    return 'Mình hiểu là bạn muốn một chỗ cà phê dễ chịu, hơi xanh/yên quanh khu trung tâm:';
+  }
+  if (preferences.green || preferences.quiet) {
+    return 'Mình chọn vài chỗ xanh/mát, dễ thở quanh vị trí hiện tại cho bạn nè:';
+  }
+  if (preferences.indoor) {
+    return 'Nếu muốn né nóng trong nhà, mấy chỗ quanh khu trung tâm này hợp hơn:';
+  }
+  return 'Mình chọn vài gợi ý quanh vị trí hiện tại ở khu trung tâm cho bạn:';
 }
 
 function selectRecommendationPlaces(userMessage = '', history = [], context = {}) {
@@ -468,10 +554,13 @@ function selectRecommendationPlaces(userMessage = '', history = [], context = {}
   const preferenceText = conversationPreferenceText(userMessage, history);
   const preferences = inferRecommendationPreferences(preferenceText);
   const userLocation = context.userLocation || FIXED_USER_LOCATION;
+  const allowStreetLikePlaces = isStreetOrSceneryIntent(preferenceText);
   const foodCapablePlaces = preferences.food
-    ? places.filter((place) => ['restaurant', 'cafe', 'mall'].includes(place.type))
+    ? places.filter((place) => isFoodCapablePlace(place))
     : [];
-  const candidatePlaces = foodCapablePlaces.length >= 2 ? foodCapablePlaces : places;
+  const candidatePlaces = preferences.food && !allowStreetLikePlaces
+    ? foodCapablePlaces
+    : foodCapablePlaces.length >= 2 ? foodCapablePlaces : places;
 
   return candidatePlaces
     .map((place) => ({
@@ -487,14 +576,12 @@ function formatRecommendationReply(recommendations = [], userMessage = '', histo
   const preferenceText = conversationPreferenceText(userMessage, history);
   const preferences = inferRecommendationPreferences(preferenceText);
   const userLocation = context.userLocation || FIXED_USER_LOCATION;
-  const locationLabel = context.userLocation?.label || 'quanh Quận 1, Sài Gòn';
-  const locationText = `Tính từ vị trí cố định ${locationLabel}`;
   const lines = recommendations.map((place, index) => {
     const reason = buildRecommendationReason(place, preferences, userLocation);
     return `${index + 1}. **${place.name}** (${place.district || 'TP.HCM'}) — ${reason || 'hợp ngữ cảnh bạn vừa nói'}.`;
   });
 
-  return `${locationText} và gu bạn vừa nói, mình nghiêng về:\n${lines.join('\n')}\nNếu muốn đi, nhắn "đi gợi ý 1" hoặc "ok gợi ý 2"; lúc đó tôi mới vẽ tuyến.`;
+  return `${recommendationIntro(preferences)}\n${lines.join('\n')}\nNếu thấy hợp, nhắn "đi gợi ý 1" hoặc "chốt gợi ý 2"; lúc đó mình mới vẽ tuyến nhé.`;
 }
 
 async function tryLocalRecommendationConfirmation(userMessage = '', history = [], callbacks = {}, context = {}) {
@@ -522,8 +609,11 @@ async function tryLocalRecommendationConfirmation(userMessage = '', history = []
 
 function tryLocalRecommendation(userMessage = '', history = [], context = {}) {
   if (!isRecommendationIntent(userMessage) && !isRecommendationContinuation(userMessage, history)) return null;
+  if (isTooVagueRecommendationRequest(userMessage, history)) {
+    return 'Bạn muốn mình nghiêng về chỗ ăn, cà phê, đi dạo xanh mát hay chỗ trong nhà mát hơn?';
+  }
   const recommendations = selectRecommendationPlaces(userMessage, history, context);
-  if (recommendations.length < 2) return null;
+  if (!recommendations.length) return 'Mình chưa có đủ chỗ phù hợp trong dữ liệu hiện tại. Bạn muốn ưu tiên ăn, cà phê hay đi dạo xanh mát?';
   return formatRecommendationReply(recommendations, userMessage, history, context);
 }
 
@@ -604,20 +694,20 @@ export async function compactHermesHistory(history = []) {
 export async function sendHermesMessage(userMessage, history = [], context = {}, callbacks = {}, personaMode = 'chill') {
   try {
     const directRouteReply = await tryLocalRouteDispatch(userMessage, callbacks, context);
-    if (directRouteReply) return directRouteReply;
+    if (directRouteReply) return sanitizeVisibleReply(directRouteReply, userMessage);
   } catch {
     // If deterministic route dispatch fails, continue to Hermes and preserve normal error handling.
   }
 
   try {
     const confirmationReply = await tryLocalRecommendationConfirmation(userMessage, history, callbacks, context);
-    if (confirmationReply) return confirmationReply;
+    if (confirmationReply) return sanitizeVisibleReply(confirmationReply, userMessage);
   } catch {
     // Preserve normal Hermes fallback if recommendation confirmation routing cannot complete.
   }
 
   const recommendationReply = tryLocalRecommendation(userMessage, history, context);
-  if (recommendationReply) return recommendationReply;
+  if (recommendationReply) return sanitizeVisibleReply(recommendationReply, userMessage);
 
   const messages = [
     { role: 'system', content: buildSystemPrompt(context, personaMode) },
@@ -632,11 +722,11 @@ export async function sendHermesMessage(userMessage, history = [], context = {},
       const toolCalls = assistantMessage.tool_calls || [];
 
       if (!toolCalls.length) {
-        return assistantMessage.content?.trim() || 'Hermes bị khựng một nhịp. Nhắn lại ngắn hơn giúp tôi nhé.';
+        return sanitizeVisibleReply(assistantMessage.content?.trim() || 'Hermes bị khựng một nhịp. Nhắn lại ngắn hơn giúp tôi nhé.', userMessage);
       }
 
       if (round === MAX_TOOL_ROUNDS) {
-        return 'Tôi gọi tool hơi nhiều nên dừng lại để tránh vòng lặp. Bạn nhắn lại yêu cầu cụ thể hơn nhé.';
+        return sanitizeVisibleReply('Tôi gọi tool hơi nhiều nên dừng lại để tránh vòng lặp. Bạn nhắn lại yêu cầu cụ thể hơn nhé.', userMessage);
       }
 
       messages.push({
@@ -658,19 +748,19 @@ export async function sendHermesMessage(userMessage, history = [], context = {},
       }
     }
 
-    return 'Hermes chưa chốt được câu trả lời sau khi gọi tool. Thử lại giúp tôi nhé.';
+    return sanitizeVisibleReply('Hermes chưa chốt được câu trả lời sau khi gọi tool. Thử lại giúp tôi nhé.', userMessage);
   } catch (error) {
     try {
       const localRouteReply = await tryLocalRouteDispatch(userMessage, callbacks, context);
-      if (localRouteReply) return localRouteReply;
+      if (localRouteReply) return sanitizeVisibleReply(localRouteReply, userMessage);
     } catch {
       // Preserve the original CLIProxy failure message if local route recovery also fails.
     }
 
     const localRouteClarification = tryLocalRouteClarification(userMessage, context);
-    if (localRouteClarification) return localRouteClarification;
+    if (localRouteClarification) return sanitizeVisibleReply(localRouteClarification, userMessage);
 
     const weather = context.weather ? `AQI ${context.weather.aqi}, ${context.weather.temp}°C` : 'chưa có dữ liệu thời tiết live';
-    return `CLIProxy đang ngủ quên: ${error.message}. Dữ liệu hiện có: ${weather}. Hỏi lại sau một nhịp nhé.`;
+    return sanitizeVisibleReply(`CLIProxy đang ngủ quên: ${error.message}. Dữ liệu hiện có: ${weather}. Hỏi lại sau một nhịp nhé.`, userMessage);
   }
 }
