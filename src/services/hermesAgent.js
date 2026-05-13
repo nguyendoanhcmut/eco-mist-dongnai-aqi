@@ -5,6 +5,7 @@ import { resolveCuratedAlias, resolveCuratedRouteAliases } from './curatedPlaceR
 
 const MEMORY_KEY = 'mapmat_memory';
 const MAX_TOOL_ROUNDS = 3;
+const CHAT_COMPLETION_TIMEOUT_MS = 15000;
 const DEFAULT_USER_LOCATION = { lat: 10.8012, lng: 106.7406, source: 'default', label: 'Ga Metro Thảo Điền' };
 const RECOMMENDATION_FLOW_RULES = `LUỒNG GỢI Ý:
 - Khi user hỏi gợi ý chỗ/area ở HCMC, gom sở thích qua nhiều lượt: xanh/mát/yên, cà phê/ăn uống, khoảng cách, quận, thời điểm.
@@ -484,19 +485,33 @@ export async function executeToolCall(toolName, args = {}, callbacks = {}, conte
 }
 
 async function requestChatCompletion(messages, options = {}) {
-  const response = await fetch(API_CONFIG.cliProxy, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${API_CONFIG.cliProxyKey}` },
-    body: JSON.stringify({
-      model: API_CONFIG.cliModel,
-      messages,
-      ...(options.tools === false ? {} : { tools: AGENT_TOOLS, tool_choice: 'auto' }),
-      temperature: options.temperature ?? 0.85,
-      max_tokens: options.maxTokens ?? 1200
-    })
-  });
-  if (!response.ok) throw new Error(`CLIProxy trả mã ${response.status}`);
-  return response.json();
+  const controller = new AbortController();
+  const timeoutMs = options.timeoutMs ?? CHAT_COMPLETION_TIMEOUT_MS;
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(API_CONFIG.cliProxy, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${API_CONFIG.cliProxyKey}` },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: API_CONFIG.cliModel,
+        messages,
+        ...(options.tools === false ? {} : { tools: AGENT_TOOLS, tool_choice: 'auto' }),
+        temperature: options.temperature ?? 0.85,
+        max_tokens: options.maxTokens ?? 1200
+      })
+    });
+    if (!response.ok) throw new Error(`CLIProxy trả mã ${response.status}`);
+    return response.json();
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw new Error(`CLIProxy quá thời gian ${timeoutMs}ms`, { cause: error });
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 export async function compactHermesHistory(history = []) {

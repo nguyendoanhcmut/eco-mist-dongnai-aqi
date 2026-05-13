@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHermesCallbackDispatch } from './useHermes.js';
+import { createHermesCallbackDispatch, runHermesTurn } from './useHermes.js';
 
 test('createHermesCallbackDispatch forwards direct App callbacks without nested onToolAction object', () => {
   const appCallbacks = {
@@ -33,4 +33,153 @@ test('createHermesCallbackDispatch preserves functional tool dispatcher shape', 
   assert.equal(typeof callbacks.onToolAction, 'function');
   assert.equal(result.ok, true);
   assert.deepEqual(calls, [{ toolName: 'get_route', args: { placeName: 'Công viên Tao Đàn' } }]);
+});
+
+function createTurnHarness({ sendHermes, compactIfNeeded = async (messages) => messages, callbacks = {}, context = {} } = {}) {
+  let messages = [
+    { role: 'assistant', content: 'Chào bạn, Agent đây.', isInitialGreeting: true },
+  ];
+  const busyRef = { current: false };
+  const busyStates = [];
+
+  return {
+    get messages() {
+      return messages;
+    },
+    get busy() {
+      return busyRef.current;
+    },
+    get busyStates() {
+      return busyStates;
+    },
+    send(text) {
+      return runHermesTurn({
+        text,
+        getMessages: () => messages,
+        busyRef,
+        commitMessages(nextMessages) {
+          messages = nextMessages;
+        },
+        setBusy(nextBusy) {
+          busyStates.push(nextBusy);
+        },
+        compactIfNeeded,
+        sendHermes,
+        context,
+        callbacks,
+        personaMode: 'chill',
+      });
+    },
+  };
+}
+
+test('runHermesTurn supports three sequential Agent messages without stuck busy state', async () => {
+  const sent = [];
+  const harness = createTurnHarness({
+    async sendHermes(message, history) {
+      sent.push({ message, history: history.map((item) => `${item.role}:${item.content}`) });
+      return `reply:${message}`;
+    },
+  });
+
+  for (const message of ['tin một', 'tin hai', 'tin ba']) {
+    const result = await harness.send(message);
+    assert.equal(result.sent, true);
+    assert.equal(result.ok, true);
+    assert.equal(harness.busy, false);
+  }
+
+  assert.deepEqual(sent.map((item) => item.message), ['tin một', 'tin hai', 'tin ba']);
+  assert.equal(harness.messages.filter((message) => message.role === 'user').length, 3);
+  assert.equal(harness.messages.filter((message) => message.role === 'assistant' && !message.isInitialGreeting).length, 3);
+  assert.match(harness.messages.at(-1).content, /reply:tin ba/);
+  assert.equal(harness.busyStates.at(-1), false);
+  assert.equal(sent[2].history.some((line) => line.includes('reply:tin hai')), true);
+});
+
+test('runHermesTurn accepts follow-up messages after a route tool response settles', async () => {
+  let routeCalls = 0;
+  const harness = createTurnHarness({
+    callbacks: {
+      async get_route(args) {
+        routeCalls += 1;
+        assert.equal(args.placeName, 'ĐH Bách Khoa');
+        return { routes: [{ id: 'route-hcmut' }], selectedPlace: { name: 'ĐH Bách Khoa' } };
+      },
+    },
+    async sendHermes(message, history, context, callbacks) {
+      if (/Bách Khoa/.test(message)) {
+        const routeResult = await callbacks.get_route({ placeName: 'ĐH Bách Khoa' });
+        assert.equal(routeResult.routes[0].id, 'route-hcmut');
+        return 'Tuyến mát ước tính tới ĐH Bách Khoa đã sẵn trên bản đồ.';
+      }
+
+      assert.equal(history.some((item) => /ĐH Bách Khoa/.test(item.content)), true);
+      return 'Follow-up vẫn trả lời bình thường.';
+    },
+  });
+
+  await harness.send('chỉ đường tới ĐH Bách Khoa');
+  assert.equal(routeCalls, 1);
+  assert.equal(harness.busy, false);
+
+  const followUp = await harness.send('gần đó có cà phê không?');
+  assert.equal(followUp.sent, true);
+  assert.equal(harness.busy, false);
+  assert.match(harness.messages.at(-1).content, /Follow-up/);
+});
+
+test('runHermesTurn clears busy state and recovers after Agent errors', async () => {
+  let requestCount = 0;
+  const harness = createTurnHarness({
+    async sendHermes(message) {
+      requestCount += 1;
+      if (requestCount === 1) throw new Error('network down');
+      return `recovered:${message}`;
+    },
+  });
+
+  const failed = await harness.send('lỗi thử');
+  assert.equal(failed.sent, true);
+  assert.equal(failed.ok, false);
+  assert.equal(harness.busy, false);
+  assert.match(harness.messages.at(-1).content, /Hermes|Agent|lỗi|network/i);
+
+  const recovered = await harness.send('nhắn lại sau lỗi');
+  assert.equal(recovered.sent, true);
+  assert.equal(recovered.ok, true);
+  assert.equal(harness.busy, false);
+  assert.match(harness.messages.at(-1).content, /recovered:nhắn lại sau lỗi/);
+});
+
+test('runHermesTurn prevents duplicate concurrent sends and clears pending for later messages', async () => {
+  let releaseFirstReply;
+  let requestCount = 0;
+  const firstReplyPending = new Promise((resolve) => {
+    releaseFirstReply = resolve;
+  });
+  const harness = createTurnHarness({
+    async sendHermes(message) {
+      requestCount += 1;
+      if (message === 'đừng gửi trùng') await firstReplyPending;
+      return `reply:${message}`;
+    },
+  });
+
+  const first = harness.send('đừng gửi trùng');
+  const duplicate = await harness.send('đừng gửi trùng');
+
+  assert.equal(duplicate.sent, false);
+  assert.equal(duplicate.reason, 'busy');
+  assert.equal(requestCount, 1);
+  assert.equal(harness.messages.filter((message) => message.role === 'user' && message.content === 'đừng gửi trùng').length, 1);
+
+  releaseFirstReply();
+  await first;
+  assert.equal(harness.busy, false);
+
+  const later = await harness.send('tin khác sau đó');
+  assert.equal(later.sent, true);
+  assert.equal(requestCount, 2);
+  assert.match(harness.messages.at(-1).content, /reply:tin khác sau đó/);
 });
