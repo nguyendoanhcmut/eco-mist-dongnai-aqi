@@ -1,6 +1,10 @@
 import { API_CONFIG } from '../config.js';
 import { PROMPT_CHILL, PROMPT_MATDAY } from '../airdebtData.js';
-import { normalizeRouteText, normalizeRouteToolArgs } from './routeContract.js';
+import {
+  forceEstimatedCoolRouteToolArgs,
+  isCategoryOnlyRouteTarget,
+  normalizeRouteText,
+} from './routeContract.js';
 import { resolveCuratedAlias, resolveCuratedRouteAliases } from './curatedPlaceResolver.js';
 
 const MEMORY_KEY = 'mapmat_memory';
@@ -38,7 +42,7 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'get_route',
-      description: 'Get one contextual route from the active route origin to a clear destination. Preference is optional; use coolest for explicit cool, green, shady, mát, thoáng wording.',
+      description: 'Get one contextual estimated-cool route from the active route origin to a clear destination. Preference aliases are optional and always resolve to the single practical cool route.',
       parameters: {
         type: 'object',
         properties: {
@@ -51,9 +55,9 @@ export const AGENT_TOOLS = [
           fromLng: { type: 'number' },
           toLat: { type: 'number' },
           toLng: { type: 'number' },
-          preference: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'], description: 'fastest for quickest route, coolest/cool/green/mát/thoáng for the more comfortable route.' },
-          priority: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'], description: 'Alias for route preference.' },
-          mode: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'], description: 'Alias for route preference.' }
+          preference: { type: 'string', enum: ['coolest', 'cool', 'green', 'mát', 'thoáng'], description: 'Estimated-cool route alias; all values use the single practical cool route.' },
+          priority: { type: 'string', enum: ['coolest', 'cool', 'green', 'mát', 'thoáng'], description: 'Alias for estimated-cool route preference.' },
+          mode: { type: 'string', enum: ['coolest', 'cool', 'green', 'mát', 'thoáng'], description: 'Alias for estimated-cool route preference.' }
         },
         required: []
       }
@@ -86,9 +90,9 @@ export const AGENT_TOOLS = [
           lat: { type: 'number' },
           lng: { type: 'number' },
           zoom: { type: 'number' },
-          preference: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'] },
-          priority: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'] },
-          mode: { type: 'string', enum: ['fastest', 'coolest', 'cool', 'green', 'mát', 'thoáng'] }
+          preference: { type: 'string', enum: ['coolest', 'cool', 'green', 'mát', 'thoáng'] },
+          priority: { type: 'string', enum: ['coolest', 'cool', 'green', 'mát', 'thoáng'] },
+          mode: { type: 'string', enum: ['coolest', 'cool', 'green', 'mát', 'thoáng'] }
         },
         required: []
       }
@@ -417,6 +421,7 @@ function sameCoordinates(first = {}, second = {}) {
 function findRouteTargetFromArgs(args = {}, context = {}) {
   const routeablePlaces = routeableContextPlaces(context);
   const targetName = args.toPlaceName || args.destinationName || args.placeName;
+  if (isCategoryOnlyRouteTarget(targetName)) return null;
   if (targetName) {
     const routeAliases = resolveCuratedRouteAliases(String(targetName));
     if (routeAliases.destination) return routeAliases.destination;
@@ -435,12 +440,11 @@ function findRouteTargetFromArgs(args = {}, context = {}) {
 }
 
 function enrichRouteToolArgs(toolName, rawArgs = {}, context = {}) {
-  const args = normalizeRouteToolArgs(rawArgs);
+  const args = forceEstimatedCoolRouteToolArgs(rawArgs);
   if (toolName !== 'get_route' && toolName !== 'navigate_map') return args;
 
   const userLocation = context.activeOrigin || context.userLocation || DEFAULT_USER_LOCATION;
   const nextArgs = { ...args };
-  if (!rawArgs.preference && !rawArgs.priority && !rawArgs.mode) nextArgs.preference = 'coolest';
 
   if (toolName === 'get_route') {
     const routeAliasText = [
@@ -472,8 +476,31 @@ function enrichRouteToolArgs(toolName, rawArgs = {}, context = {}) {
   return nextArgs;
 }
 
+function routeToolClarification(toolName, args = {}) {
+  if (toolName !== 'get_route' && toolName !== 'navigate_map') return null;
+  const targetName = args.toPlaceName || args.destinationName || args.placeName;
+  const hasExplicitCoordinates = toolName === 'get_route'
+    ? isFiniteCoordinatePair(args.toLat, args.toLng)
+    : isFiniteCoordinatePair(args.lat, args.lng);
+  if (hasExplicitCoordinates || !isCategoryOnlyRouteTarget(targetName)) return null;
+
+  const mentionsPark = normalizeSearchText(targetName).includes('cong vien') || /\bparks?\b/i.test(String(targetName || ''));
+  return mentionsPark
+    ? 'Bạn muốn tới công viên nào? Nói rõ tên như Tao Đàn hoặc Lê Văn Tám, tôi tính tuyến mát ước tính cho gọn.'
+    : 'Bạn muốn tới địa điểm cụ thể nào? Nói tên điểm đến rõ hơn, tôi tính tuyến mát ước tính cho gọn.';
+}
+
 export async function executeToolCall(toolName, args = {}, callbacks = {}, context = {}) {
   if (toolName === 'remember_user_info') return writeUserMemory(args.information || args.fact || args.note);
+
+  const clarification = routeToolClarification(toolName, args);
+  if (clarification) {
+    return {
+      ok: false,
+      clarificationNeeded: true,
+      error: clarification,
+    };
+  }
 
   const toolArgs = toolName === 'get_route' || toolName === 'navigate_map'
     ? enrichRouteToolArgs(toolName, args, context)

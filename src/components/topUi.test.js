@@ -137,6 +137,19 @@ test('Agent search_places callback does not select, fly, or route before confirm
   assert.match(searchPlacesCallback, /return \{ \.\.\.result, places: categoryPlaces \}/);
 });
 
+test('popup and search endpoint selection clear stale route state without auto-routing', () => {
+  const appSource = read('App.jsx');
+  const selectPlaceCallback = appSource.match(/const handleSelectPlace = useCallback\(\(place\) => \{([\s\S]*?)\n {2}\}, \[/)?.[1] || '';
+  const searchSelectCallback = appSource.match(/const handleSearchSelect = useCallback\(\(location\) => \{([\s\S]*?)\n {2}\}, \[/)?.[1] || '';
+
+  assert.ok(selectPlaceCallback);
+  assert.ok(searchSelectCallback);
+  assert.match(selectPlaceCallback, /clearRouteState\(\)/);
+  assert.match(searchSelectCallback, /clearRouteState\(\)/);
+  assert.doesNotMatch(selectPlaceCallback, /drawRoutes|runRouteCalculation|handleRouteToPlace/);
+  assert.doesNotMatch(searchSelectCallback, /drawRoutes|runRouteCalculation|handleRouteToPlace/);
+});
+
 test('route UI is a single estimated-cool card without fastest chooser copy', () => {
   const appSource = read('App.jsx');
   const appCss = read('App.css');

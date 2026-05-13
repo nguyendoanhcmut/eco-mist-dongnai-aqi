@@ -11,7 +11,11 @@ import { getAlternativeRoutes } from './services/routeService.js'
 import { getWeather } from './services/weatherService.js'
 import { HCM_PLACES } from './data/hcmPlaces.js'
 import { DEFAULT_DEMO_DESTINATION, DEFAULT_DEMO_ORIGIN, HCM_CENTER, USER_LOCATION } from './config.js'
-import { normalizeRoutePreference, normalizeRouteToolArgs } from './services/routeContract.js'
+import {
+  forceEstimatedCoolRouteToolArgs,
+  isCategoryOnlyRouteTarget,
+  normalizeRoutePreference,
+} from './services/routeContract.js'
 import { resolveCuratedAlias, resolveCuratedRouteAliases } from './services/curatedPlaceResolver.js'
 import { createPlacePopupSelection, createSearchPlace } from './services/placePopupFlow.js'
 import { startGpsWatch, stopGpsWatch } from './services/gpsLocation.js'
@@ -108,6 +112,7 @@ function uniqueRouteablePlaces(places = []) {
 function findRouteablePlace({ placeName, lat, lng, candidates = [] } = {}) {
   const routeablePlaces = uniqueRouteablePlaces(candidates)
   const normalizedName = normalizePlaceText(placeName || '')
+  if (isCategoryOnlyRouteTarget(placeName)) return null
   if (normalizedName) {
     const routeAliases = resolveCuratedRouteAliases(placeName)
     if (routeAliases.destination) return routeAliases.destination
@@ -413,7 +418,7 @@ function App() {
     toLng,
     fromLat = activeOrigin?.lat ?? userLocation.lat,
     fromLng = activeOrigin?.lng ?? userLocation.lng,
-    preference = 'fastest',
+    preference = 'coolest',
     candidateMode = null,
   }) => {
     const routePreference = normalizeRoutePreference(preference)
@@ -474,17 +479,19 @@ function App() {
     const registryPlace = rememberRegistryPlace(place) || place
     const selection = createPlacePopupSelection(registryPlace)
     if (!selection) return
+    clearRouteState()
     setSelectedStationId(null)
     setSelectedPlace(selection.selectedPlace)
     setManualDestination(null)
     setFlyToLocation(selection.flyToLocation)
-  }, [rememberRegistryPlace])
+  }, [clearRouteState, rememberRegistryPlace])
 
   const handleSearchSelect = useCallback((location) => {
     const searchPlace = createSearchPlace(location)
     if (!searchPlace) return
     const registryPlace = rememberRegistryPlace({ ...searchPlace, source: 'search', role: 'destination' }) || searchPlace
     const selection = createPlacePopupSelection(registryPlace)
+    clearRouteState()
     const pin = {
       id: registryPlace.id,
       label: registryPlace.name,
@@ -499,7 +506,7 @@ function App() {
       const withoutSamePin = currentPins.filter((item) => item.id !== pin.id)
       return savePins([...withoutSamePin, pin].slice(-12))
     })
-  }, [rememberRegistryPlace, savePins])
+  }, [clearRouteState, rememberRegistryPlace, savePins])
 
   const drawRoutes = useCallback(async (place = selectedPlace, preference = 'coolest') => {
     const target = place || places[0]
@@ -553,7 +560,11 @@ function App() {
     return result.stale ? [] : result.routes
   }, [activeDestination, activeOrigin, recordValidationEvent, runRouteCalculation])
 
-  const navigateMap = useCallback(async ({ placeName, lat, lng, preference } = {}) => {
+  const navigateMap = useCallback(async (args = {}) => {
+    const { placeName, lat, lng, preference } = forceEstimatedCoolRouteToolArgs(args)
+    if (isCategoryOnlyRouteTarget(placeName) && !(Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)))) {
+      return { ok: false, clarificationNeeded: true, error: 'Nói rõ tên địa điểm cần tới để Agent tính tuyến mát ước tính.' }
+    }
     const match = findRouteablePlace({
       placeName,
       lat,
@@ -581,7 +592,7 @@ function App() {
       const registryMatch = rememberRegistryPlace({ ...target, source: target.source || 'agent', role: 'destination' }) || target
       setSelectedPlace(registryMatch)
       setFlyToLocation({ lat: registryMatch.lat, lng: registryMatch.lng, zoom: 15, id: registryMatch.id })
-      const nextRoutes = await drawRoutes(registryMatch, preference || 'coolest')
+      const nextRoutes = await drawRoutes(registryMatch, preference)
       return { selectedPlace: registryMatch, routes: nextRoutes }
     }
 
@@ -619,7 +630,21 @@ function App() {
       return { ...result, places: categoryPlaces }
     },
     async get_route(args = {}) {
-      const routeArgs = normalizeRouteToolArgs(args)
+      const routeArgs = forceEstimatedCoolRouteToolArgs(args)
+      const requestedDestinationName = routeArgs.toPlaceName || routeArgs.destinationName || routeArgs.placeName
+      if (isCategoryOnlyRouteTarget(requestedDestinationName)
+        && !(Number.isFinite(Number(routeArgs.toLat)) && Number.isFinite(Number(routeArgs.toLng)))) {
+        recordValidationEvent({
+          type: 'tool_result',
+          toolName: 'get_route',
+          preference: 'coolest',
+          selectedPlace: null,
+          routeCount: 0,
+          ok: false,
+          error: 'ambiguous-category-route',
+        })
+        return { ok: false, clarificationNeeded: true, error: 'Nói rõ tên địa điểm cần tới để Agent tính tuyến mát ước tính.' }
+      }
       const routeAliasText = [
         args.placeName,
         args.toPlaceName,
@@ -653,7 +678,7 @@ function App() {
       const toLat = target?.lat
       const toLng = target?.lng
       if (!Number.isFinite(Number(toLat)) || !Number.isFinite(Number(toLng))) return { ok: false, error: 'Chưa có điểm đến để tính đường.' }
-      const preference = args.preference || args.priority || args.mode ? routeArgs.preference : 'coolest'
+      const preference = 'coolest'
       const origin = routeAliases.origin
         || resolveCuratedAlias(args.fromPlaceName || args.originName || '', { role: 'origin' })
         || (Number.isFinite(Number(routeArgs.fromLat)) && Number.isFinite(Number(routeArgs.fromLng))
@@ -697,11 +722,12 @@ function App() {
       return { routes: singleRoute, selectedPlace: target || null, preference }
     },
     async navigate_map(args = {}) {
-      const result = await navigateMap(normalizeRouteToolArgs(args))
+      const routeArgs = forceEstimatedCoolRouteToolArgs(args)
+      const result = await navigateMap(routeArgs)
       recordValidationEvent({
         type: 'tool_result',
         toolName: 'navigate_map',
-        preference: normalizeRouteToolArgs(args).preference,
+        preference: routeArgs.preference,
         destination: result?.selectedPlace ? { lat: result.selectedPlace.lat, lng: result.selectedPlace.lng } : null,
         selectedPlace: result?.selectedPlace || null,
         routeCount: Array.isArray(result?.routes) ? result.routes.length : 0,

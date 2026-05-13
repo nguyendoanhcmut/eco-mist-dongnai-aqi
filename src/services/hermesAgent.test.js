@@ -641,8 +641,40 @@ test('Agent route tool schema allows contextual routing without forced preferenc
   assert.doesNotMatch(getRouteTool.description, /ask\/choose|ask.*preference|choose.*fastest|nhanh.*mát/i);
   assert.equal(getRouteTool.parameters.required.length, 0);
   assert.equal(navigateTool.parameters.required.length, 0);
+  assert.equal(getRouteTool.parameters.properties.preference.enum.includes('fastest'), false);
+  assert.equal(navigateTool.parameters.properties.preference.enum.includes('fastest'), false);
   assert.deepEqual(getRouteTool.parameters.properties.preference.enum.includes('coolest'), true);
   assert.deepEqual(getRouteTool.parameters.properties.preference.enum.includes('mát'), true);
+});
+
+test('Agent route tools force estimated-cool preference even when fastest is requested', async () => {
+  const toolCases = [
+    ['get_route', { placeName: DESTINATION_B.name, preference: 'fastest', priority: 'fastest', mode: 'fastest' }],
+    ['navigate_map', { placeName: DESTINATION_B.name, lat: DESTINATION_B.lat, lng: DESTINATION_B.lng, preference: 'fastest', priority: 'fastest', mode: 'fastest' }],
+  ];
+
+  for (const [toolName, rawArgs] of toolCases) {
+    let callbackArgs = null;
+    const result = await executeToolCall(
+      toolName,
+      rawArgs,
+      {
+        async [toolName](args) {
+          callbackArgs = args;
+          return { routes: [routeFor(DESTINATION_B)], selectedPlace: DESTINATION_B, preference: args.preference };
+        },
+      },
+      {
+        activeOrigin: GPS_ORIGIN,
+        places: [DESTINATION_B],
+        routes: [],
+      },
+    );
+
+    assert.equal(result.ok, true);
+    assert.equal(callbackArgs.preference, 'coolest');
+    assert.notEqual(callbackArgs.preference, 'fastest');
+  }
 });
 
 test('clear route request with known destination dispatches without asking route type', async () => {
@@ -700,6 +732,94 @@ test('clear route request with known destination dispatches without asking route
     assert.match(reply, /Công viên Tao Đàn/);
     assert.doesNotMatch(reply, /Đã tính tuyến|Bản đồ đã cập nhật tuyến này/);
     assert.doesNotMatch(reply, /nhanh.*mát|mát.*nhanh|fastest|coolest|chọn.*tuyến|loại tuyến/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('category-only route tool prompt asks for clarification instead of routing first park match', async () => {
+  let callbackCount = 0;
+
+  const result = await executeToolCall(
+    'get_route',
+    { placeName: 'chỉ đường tới công viên', preference: 'coolest' },
+    {
+      async get_route() {
+        callbackCount += 1;
+        return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A, preference: 'coolest' };
+      },
+    },
+    {
+      activeOrigin: GPS_ORIGIN,
+      selectedPlace: DESTINATION_A,
+      places: [DESTINATION_A, DESTINATION_B],
+      routes: [routeFor(DESTINATION_A)],
+    },
+  );
+
+  assert.equal(callbackCount, 0);
+  assert.equal(result.ok, false);
+  assert.equal(result.clarificationNeeded, true);
+  assert.match(result.error, /công viên|park|nói rõ|tên/i);
+});
+
+test('category-only route prompt through Hermes does not route to arbitrary stale place', async () => {
+  const originalFetch = globalThis.fetch;
+  let callbackCount = 0;
+  let requestCount = 0;
+
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    requestCount += 1;
+    if (requestCount === 1) {
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{
+              id: 'call-route-category-only-park',
+              type: 'function',
+              function: {
+                name: 'get_route',
+                arguments: JSON.stringify({ placeName: 'công viên', preference: 'coolest' }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Bạn muốn tới công viên nào? Nói tên như Tao Đàn hoặc Lê Văn Tám, tôi vẽ tuyến mát ước tính cho gọn.',
+        },
+      }],
+    });
+  };
+
+  try {
+    const reply = await sendHermesMessage(
+      'chỉ đường tới công viên',
+      [],
+      {
+        activeOrigin: GPS_ORIGIN,
+        selectedPlace: DESTINATION_A,
+        places: [DESTINATION_A, DESTINATION_B],
+        routes: [routeFor(DESTINATION_A)],
+      },
+      {
+        async get_route() {
+          callbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A, preference: 'coolest' };
+        },
+      },
+    );
+
+    assert.equal(callbackCount, 0);
+    assert.equal(requestCount, 2);
+    assert.match(reply, /công viên nào|Tao Đàn|Lê Văn Tám/i);
+    assert.doesNotMatch(reply, /Tuyến tới|đã có trên bản đồ|route is on the map/i);
   } finally {
     globalThis.fetch = originalFetch;
   }

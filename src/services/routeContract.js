@@ -39,6 +39,60 @@ export function normalizeRouteToolArgs(args = {}) {
   };
 }
 
+export function forceEstimatedCoolRouteToolArgs(args = {}) {
+  return {
+    ...normalizeRouteToolArgs(args),
+    preference: 'coolest',
+  };
+}
+
+export function routeDestinationText(value = '') {
+  return normalizeRouteText(value)
+    .replace(/\b(?:tim|chi|dan)\s+duong\b/g, ' ')
+    .replace(/\bduong\s+di\b/g, ' ')
+    .replace(/\b(?:directions?|route|routing|navigate|navigation|path)\b/g, ' ')
+    .replace(/\b(?:toi|den|tới|đến|ve|về|ra|di|đi|giup|giúp|minh|mình|cho|toi|tôi|please|from|to|nearby|near|around|any)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const CATEGORY_ONLY_ROUTE_TARGETS = new Set([
+  'cong vien',
+  'park',
+  'parks',
+  'green space',
+  'green spaces',
+  'greenspace',
+  'greenspaces',
+  'nha hang',
+  'quan an',
+  'restaurant',
+  'restaurants',
+  'food',
+  'cafe',
+  'ca phe',
+  'quan ca phe',
+  'dai hoc',
+  'truong dai hoc',
+  'university',
+  'universities',
+  'school',
+  'schools',
+  'metro',
+  'ga metro',
+  'station',
+  'stations',
+  'transit',
+]);
+
+export function isCategoryOnlyRouteTarget(value = '') {
+  const destinationText = routeDestinationText(value)
+    .replace(/\b(?:mot|một|a|an|the|nao|nào|bat ky|bất kỳ)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return CATEGORY_ONLY_ROUTE_TARGETS.has(destinationText);
+}
+
 export function summarizeRouteContract(route = {}) {
   const coordinates = Array.isArray(route.geometry?.coordinates) ? route.geometry.coordinates : [];
   return {
