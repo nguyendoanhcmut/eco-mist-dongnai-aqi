@@ -483,8 +483,8 @@ function App() {
           flyToTarget={flyToLocation}
         />
         {routeCandidates.length > 0 && (
-          <section className="route-candidates-panel" aria-label="Hai gợi ý tuyến mát">
-            <div className="route-candidates-title">Chọn tuyến mát</div>
+          <section className="route-candidates-panel" aria-label="Gợi ý tuyến nhanh và mát">
+            <div className="route-candidates-title">Chọn tuyến đường</div>
             <div className="route-candidates-list">
               {routeCandidates.map((candidate, index) => {
                 const isActive = routes[0]?.id === candidate.id
@@ -496,7 +496,7 @@ function App() {
                     aria-pressed={isActive}
                     onClick={() => handleSelectRouteCandidate(candidate)}
                   >
-                    <span className="route-candidate-name">{candidate.label || `Tuyến mát ${index + 1}`}</span>
+                    <span className="route-candidate-name">{candidate.label || (index === 0 ? 'Tuyến nhanh nhất' : 'Tuyến mát')}</span>
                     <span className="route-candidate-meta">
                       {candidate.distanceText} · {candidate.durationText} · Dễ chịu {Math.round(candidate.comfortScore || 0)}/100
                     </span>

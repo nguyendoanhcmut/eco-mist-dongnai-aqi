@@ -11,8 +11,10 @@ const OSRM_TIMEOUT_MS = 2200;
 const OSRM_ATTEMPTS = 2;
 const ENRICHMENT_TIMEOUT_MS = 3200;
 const ROUTE_TOTAL_TIMEOUT_MS = 4400;
-const COOL_CANDIDATE_COUNT = 2;
 const COOL_DETOUR_MAX_RATIO = 1.35;
+const MIN_ROAD_OPTION_COORDINATES = 3;
+const FASTEST_ROUTE_LABEL = 'Tuyến nhanh nhất';
+const COOL_ROUTE_LABEL = 'Tuyến mát';
 const ROUTE_PRIMARY_COLOR = '#34d399';
 const ROUTE_CANDIDATE_COLORS = [ROUTE_PRIMARY_COLOR, '#6ee7b7'];
 
@@ -287,73 +289,91 @@ function coolRankValue(route) {
 
 function compareCoolRoutes(first, second) {
   return (
-    coolRankValue(first) - coolRankValue(second)
+    ((Number(second.comfortScore) || 0) - (Number(first.comfortScore) || 0))
+    || coolRankValue(first) - coolRankValue(second)
     || (second.greenScore - first.greenScore)
     || (first.duration - second.duration)
     || (first.distance - second.distance)
   );
 }
 
-function withCoolCandidateMetadata(route, index, baseline) {
-  const labels = ['Tuyến mát nhiều bóng cây', 'Tuyến xanh dịu hơn'];
+function compareFastestRoutes(first, second) {
+  return (
+    (first.duration - second.duration)
+    || (first.distance - second.distance)
+    || compareCoolRoutes(first, second)
+  );
+}
+
+function routeGeometryKey(route) {
+  return (route.geometry?.coordinates || [])
+    .map(([lng, lat]) => `${Number(lng).toFixed(6)},${Number(lat).toFixed(6)}`)
+    .join('|');
+}
+
+function hasRoadFollowingOsrmGeometry(route) {
+  return route?.source === 'osrm'
+    && route.geometry?.type === 'LineString'
+    && Array.isArray(route.geometry.coordinates)
+    && route.geometry.coordinates.length >= MIN_ROAD_OPTION_COORDINATES;
+}
+
+function withRoutePreferenceMetadata(route, preference = 'fastest') {
+  const routePreference = normalizeRoutePreference(preference);
   return {
-    ...withDetourRatio(route, baseline),
-    id: `cool-candidate-${index + 1}`,
-    label: labels[index] || `Tuyến mát ${index + 1}`,
-    color: ROUTE_CANDIDATE_COLORS[index] || ROUTE_PRIMARY_COLOR,
-    preference: 'coolest',
-    mode: 'cool-candidate'
+    ...route,
+    id: routePreference === 'coolest' ? 'coolest' : 'fastest',
+    label: routePreference === 'coolest' ? COOL_ROUTE_LABEL : FASTEST_ROUTE_LABEL,
+    preference: routePreference
   };
 }
 
-function pickCoolCandidateRoutes(routes, baselineOverride) {
-  const validRoutes = routes.filter(Boolean);
+function withRouteCandidateMetadata(route, preference, baseline) {
+  const routePreference = normalizeRoutePreference(preference);
+  return {
+    ...withDetourRatio(route, baseline),
+    id: routePreference === 'coolest' ? 'coolest' : 'fastest',
+    label: routePreference === 'coolest' ? COOL_ROUTE_LABEL : FASTEST_ROUTE_LABEL,
+    color: routePreference === 'coolest' ? ROUTE_CANDIDATE_COLORS[1] : ROUTE_CANDIDATE_COLORS[0],
+    preference: routePreference,
+    mode: 'route-candidate'
+  };
+}
+
+function pickRouteCandidateRoutes(routes) {
+  const validRoutes = routes.filter(hasRoadFollowingOsrmGeometry);
   if (!validRoutes.length) return [];
 
-  const baseline = baselineOverride || createDetourBaseline(validRoutes);
-  const annotated = validRoutes.map((route) => withDetourRatio(route, baseline));
-  const withinDetour = annotated.filter(isWithinDetourGuard);
-  const pool = withinDetour.length ? withinDetour : annotated;
+  const baseline = createDetourBaseline(validRoutes);
+  const fastest = [...validRoutes].sort(compareFastestRoutes)[0];
+  const fastestOption = withRouteCandidateMetadata(fastest, 'fastest', baseline);
+  const fastestGeometryKey = routeGeometryKey(fastest);
+  const coolCandidates = validRoutes
+    .filter((route) => route !== fastest && routeGeometryKey(route) !== fastestGeometryKey)
+    .map((route) => withDetourRatio(route, baseline))
+    .filter(isWithinDetourGuard)
+    .sort(compareCoolRoutes);
+  const coolest = coolCandidates[0];
 
-  return pool
-    .sort((first, second) => {
-      const firstOutside = !isWithinDetourGuard(first);
-      const secondOutside = !isWithinDetourGuard(second);
-      return Number(firstOutside) - Number(secondOutside) || compareCoolRoutes(first, second);
-    })
-    .slice(0, COOL_CANDIDATE_COUNT)
-    .map((route, index) => withCoolCandidateMetadata(route, index, baseline));
+  return coolest ? [fastestOption, withRouteCandidateMetadata(coolest, 'coolest', baseline)] : [fastestOption];
 }
 
 async function buildFallbackRoutePool(toLat, toLng, fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng, { deadline } = {}) {
   const from = normalizePoint(fromLat, fromLng, USER_LOCATION);
   const to = normalizePoint(toLat, toLng, HCM_CENTER);
   const routes = [
-    createFallbackRoute('fastest', 'Tuyến nhanh', from, to, 'fastest', 1.18),
-    createFallbackRoute('coolest', 'Tuyến mát', from, to, 'coolest', 1.28),
+    createFallbackRoute('fastest', FASTEST_ROUTE_LABEL, from, to, 'fastest', 1.18),
+    createFallbackRoute('coolest', COOL_ROUTE_LABEL, from, to, 'coolest', 1.28),
     createFallbackRoute('coolest-alt', 'Tuyến xanh', from, to, 'coolest', 1.33, 1)
   ];
   return Promise.all(routes.map((route) => enrichComfort(route, { deadline })));
 }
 
-function boundFallbackRouteToBaseline(route, baseline) {
-  const maxDistance = Math.floor(Math.max(1, baseline.distance) * COOL_DETOUR_MAX_RATIO);
-  const maxDuration = Math.floor(Math.max(1, baseline.duration) * COOL_DETOUR_MAX_RATIO);
-  const distance = Math.min(route.distance, maxDistance);
-  const duration = Math.min(route.duration, maxDuration);
-  return {
-    ...route,
-    distance,
-    duration,
-    distanceText: formatDistance(distance),
-    durationText: formatDuration(duration)
-  };
-}
-
 async function fallbackRoutes(toLat, toLng, preference = 'fastest', fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng, { deadline, candidateMode } = {}) {
+  if (candidateMode === 'cool') return [];
   const enriched = await buildFallbackRoutePool(toLat, toLng, fromLat, fromLng, { deadline });
-  if (candidateMode === 'cool') return pickCoolCandidateRoutes(enriched);
-  return [pickOptimalRoute(enriched, preference)];
+  const optimal = pickOptimalRoute(enriched, preference);
+  return optimal ? [withRoutePreferenceMetadata(optimal, preference)] : [];
 }
 
 async function fetchOsrmRoute(fromLat, fromLng, toLat, toLng, extra = '', { deadline } = {}) {
@@ -383,9 +403,13 @@ function pickOptimalRoute(routes, preference = 'fastest') {
   const validRoutes = routes.filter(Boolean);
   if (!validRoutes.length) return null;
   if (normalizeRoutePreference(preference) === 'coolest') {
-    return [...validRoutes].sort((a, b) => (b.comfortScore - a.comfortScore) || (a.duration - b.duration))[0];
+    const baseline = createDetourBaseline(validRoutes);
+    const annotated = validRoutes.map((route) => withDetourRatio(route, baseline));
+    const withinDetour = annotated.filter(isWithinDetourGuard);
+    const pool = withinDetour.length ? withinDetour : annotated;
+    return [...pool].sort(compareCoolRoutes)[0];
   }
-  return [...validRoutes].sort((a, b) => (a.duration - b.duration) || (b.comfortScore - a.comfortScore))[0];
+  return [...validRoutes].sort(compareFastestRoutes)[0];
 }
 
 function createOsrmRoute(route, index) {
@@ -397,8 +421,8 @@ function createOsrmRoute(route, index) {
   if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(distance) || distance <= 0) return null;
 
   return {
-    id: index === 0 ? 'fastest' : 'coolest',
-    label: index === 0 ? 'Tuyến nhanh' : 'Tuyến mát',
+    id: `osrm-${index + 1}`,
+    label: `Tuyến ${index + 1}`,
     color: ROUTE_PRIMARY_COLOR,
     geometry,
     duration,
@@ -406,7 +430,7 @@ function createOsrmRoute(route, index) {
     durationText: formatDuration(duration),
     distanceText: formatDistance(distance),
     steps: route.legs?.[0]?.steps || [],
-    aqiAverage: index === 0 ? 132 : 108,
+    aqiAverage: DEFAULT_ENVIRONMENT.avgAQI,
     source: 'osrm'
   };
 }
@@ -422,7 +446,8 @@ export async function getRoute(fromLat, fromLng, toLat, toLng) {
       const [fallback] = await fallbackRoutes(to.lat, to.lng, 'fastest', from.lat, from.lng, { deadline });
       return fallback;
     }
-    return { geometry: normalized.geometry, duration: normalized.duration, distance: normalized.distance, durationText: normalized.durationText, distanceText: normalized.distanceText, steps: normalized.steps };
+    const fastest = withRoutePreferenceMetadata(normalized, 'fastest');
+    return { geometry: fastest.geometry, duration: fastest.duration, distance: fastest.distance, durationText: fastest.durationText, distanceText: fastest.distanceText, steps: fastest.steps };
   } catch (error) {
     console.warn('OSRM lỗi, dùng tuyến fallback TP.HCM:', describeError(error));
     const [fallback] = await fallbackRoutes(to.lat, to.lng, 'fastest', from.lat, from.lng, { deadline });
@@ -442,19 +467,17 @@ export async function getAlternativeRoutes(toLat = HCM_CENTER.lat, toLng = HCM_C
     if (!normalized.length) throw new Error('OSRM trả về hình học tuyến không dùng được');
     const enriched = await Promise.all(normalized.map((route) => enrichComfort(route, { deadline })));
     if (candidateMode === 'cool') {
-      const baseline = createDetourBaseline(enriched);
-      const candidates = pickCoolCandidateRoutes(enriched, baseline);
-      if (candidates.length >= COOL_CANDIDATE_COUNT) return candidates;
-      const fallbackPool = await buildFallbackRoutePool(to.lat, to.lng, from.lat, from.lng, { deadline });
-      const boundedFallbackPool = fallbackPool.map((route) => boundFallbackRouteToBaseline(route, baseline));
-      const filledCandidates = pickCoolCandidateRoutes([...enriched, ...boundedFallbackPool], baseline);
-      if (filledCandidates.length >= COOL_CANDIDATE_COUNT) return filledCandidates;
-      return candidates;
+      return pickRouteCandidateRoutes(enriched);
     }
     const optimal = pickOptimalRoute(enriched, preference);
-    return optimal ? [optimal] : fallbackRoutes(to.lat, to.lng, preference, from.lat, from.lng, { deadline });
+    return optimal ? [withRoutePreferenceMetadata(optimal, preference)] : fallbackRoutes(to.lat, to.lng, preference, from.lat, from.lng, { deadline });
   } catch (error) {
-    console.warn('OSRM lỗi, dùng tuyến fallback TP.HCM:', describeError(error));
+    console.warn(
+      candidateMode === 'cool'
+        ? 'OSRM lỗi, không tạo lựa chọn tuyến popup:'
+        : 'OSRM lỗi, dùng tuyến fallback TP.HCM:',
+      describeError(error)
+    );
     return fallbackRoutes(to.lat, to.lng, candidateMode === 'cool' ? 'coolest' : preference, from.lat, from.lng, { deadline, candidateMode });
   }
 }
