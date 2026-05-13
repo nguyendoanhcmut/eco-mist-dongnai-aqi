@@ -36,11 +36,11 @@ button, input, textarea, select { font: inherit; }
 .route-candidates-panel {
   position: fixed;
   z-index: 11;
-  left: 50%;
+  left: calc(50% - 32px);
   bottom: 18px;
-  width: min(720px, calc(100vw - 28px));
+  width: min(600px, calc(100vw - 28px));
   transform: translateX(-50%);
-  padding: 12px;
+  padding: 10px;
   border: 1px solid rgba(34, 197, 94, 0.28);
   border-radius: 22px;
   background: rgba(15, 23, 42, 0.82);
@@ -60,14 +60,14 @@ button, input, textarea, select { font: inherit; }
 .route-candidates-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .route-candidate-card {
   display: grid;
   gap: 5px;
   min-width: 0;
-  padding: 11px 12px;
+  padding: 10px 11px;
   border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 16px;
   color: #e2e8f0;
@@ -96,12 +96,33 @@ button, input, textarea, select { font: inherit; }
   font-weight: 700;
 }
 
+@media (min-width: 761px) and (max-width: 1320px) {
+  .route-candidates-panel {
+    left: auto;
+    right: 402px;
+    width: min(560px, calc(100vw - 426px));
+    transform: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .route-candidates-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .route-candidates-panel {
+    left: 50%;
+    right: auto;
+    bottom: min(468px, calc(100vh - 188px));
+    width: min(360px, calc(100vw - 20px));
+    transform: translateX(-50%);
+  }
+}
+
 @media (max-width: 640px) {
   :root {
     --top-chrome-height: 118px;
-  }
-
-  .route-candidates-list {
-    grid-template-columns: 1fr;
   }
 }
