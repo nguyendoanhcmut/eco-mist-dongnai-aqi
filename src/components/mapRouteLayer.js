@@ -44,7 +44,9 @@ function normalizeRouteData(routes = []) {
 
 function mapStyleIsReady(map) {
   if (!map) return false;
-  if (typeof map.isStyleLoaded === 'function') return Boolean(map.isStyleLoaded());
+  if (typeof map.isStyleLoaded === 'function' && map.isStyleLoaded()) return true;
+  const style = typeof map.getStyle === 'function' ? map.getStyle() : null;
+  if (style?.version === 8 && Array.isArray(style.layers)) return true;
   if (typeof map.loaded === 'function') return Boolean(map.loaded());
   return true;
 }

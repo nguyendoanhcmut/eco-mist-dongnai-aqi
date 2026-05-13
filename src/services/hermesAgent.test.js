@@ -502,6 +502,86 @@ test('recommendation prompt with CLIProxy unavailable returns honest failure wit
   }
 });
 
+test('park recommendation prompt searches parks and does not route before confirmation', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  let searchCallbackCount = 0;
+  let routeCallbackCount = 0;
+  let navigateCallbackCount = 0;
+
+  const places = [
+    { ...DESTINATION_A, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'chạy bộ'], description_vi: 'Công viên nhiều cây ở rìa trung tâm.' },
+    { ...DESTINATION_B, type: 'park', district: 'Quận 1', tags: ['trung tâm', 'đi bộ'], description_vi: 'Mảng xanh trung tâm, hợp đi dạo.' },
+  ];
+
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    requestCount += 1;
+    if (requestCount === 1) {
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{
+              id: 'call-search-parks',
+              type: 'function',
+              function: {
+                name: 'search_places',
+                arguments: JSON.stringify({ category: 'park', radius: 2600 }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Có 2 công viên ổn quanh khu bạn, mình chưa vẽ tuyến nhé:\n1. **Công viên Lê Văn Tám** — nhiều cây, hợp đi dạo nhẹ.\n2. **Công viên Tao Đàn** — trung tâm, dễ ghé nhanh.\nChốt chỗ nào thì nhắn "đi Tao Đàn" hoặc "đi Lê Văn Tám".',
+        },
+      }],
+    });
+  };
+
+  try {
+    const reply = await sendHermesMessage(
+      'có công viên nào ổn không?',
+      [],
+      {
+        places,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {
+        async search_places(args) {
+          searchCallbackCount += 1;
+          assert.equal(args.category, 'park');
+          return { ok: true, places };
+        },
+        async get_route() {
+          routeCallbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+        async navigate_map() {
+          navigateCallbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+      },
+    );
+
+    assert.equal(requestCount, 2);
+    assert.equal(searchCallbackCount, 1);
+    assert.equal(routeCallbackCount, 0);
+    assert.equal(navigateCallbackCount, 0);
+    assert.match(reply, /Công viên Lê Văn Tám|Công viên Tao Đàn/);
+    assert.match(reply, /chưa vẽ tuyến|chốt|đi Tao Đàn|đi Lê Văn Tám/i);
+    assert.doesNotMatch(reply, /Bản đồ đã cập nhật tuyến này/);
+    assert.doesNotMatch(reply, /\b10\.\d+\s*,\s*106\.\d+\b/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('normal nearby restaurant query can return LLM-provided suggestions through search tool flow', async () => {
   const originalFetch = globalThis.fetch;
   let requestCount = 0;
@@ -762,6 +842,154 @@ test('confirmation of Agent recommendation routes from fixed origin to selected 
     assert.match(reply, new RegExp(selectedPlace.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     assert.match(reply, /Bản đồ đã cập nhật tuyến này/);
     assert.match(reply, /mát/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('park confirmation by name routes Tao Đàn even when it is not the first suggestion', async () => {
+  const originalFetch = globalThis.fetch;
+  let callbackArgs = null;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic named park confirmation');
+  };
+
+  const places = [
+    { ...DESTINATION_A, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'chạy bộ'], description_vi: 'Công viên nhiều cây ở rìa trung tâm.' },
+    { ...DESTINATION_B, type: 'park', district: 'Quận 1', tags: ['trung tâm', 'đi bộ'], description_vi: 'Mảng xanh trung tâm, hợp đi dạo.' },
+  ];
+
+  try {
+    const recommendation = `Có 2 công viên ổn quanh khu bạn, mình chưa vẽ tuyến nhé:
+1. **Công viên Lê Văn Tám** — nhiều cây, hợp đi dạo nhẹ.
+2. **Công viên Tao Đàn** — trung tâm, dễ ghé nhanh.
+Chốt chỗ nào thì nhắn "đi Tao Đàn" hoặc "đi Lê Văn Tám".`;
+
+    const reply = await sendHermesMessage(
+      'chốt Tao Đàn',
+      [
+        { role: 'user', content: 'có công viên nào ổn không?' },
+        { role: 'assistant', content: recommendation },
+      ],
+      {
+        places,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {
+        async get_route(args) {
+          callbackArgs = args;
+          assert.equal(args.placeName, DESTINATION_B.name);
+          assert.equal(args.fromLat, 10.7769);
+          assert.equal(args.fromLng, 106.7009);
+          assert.equal(args.toLat, DESTINATION_B.lat);
+          assert.equal(args.toLng, DESTINATION_B.lng);
+          return { routes: [routeFor(DESTINATION_B)], selectedPlace: DESTINATION_B, preference: 'coolest' };
+        },
+      },
+    );
+
+    assert.ok(callbackArgs);
+    assert.match(reply, /Công viên Tao Đàn/);
+    assert.doesNotMatch(reply, /Công viên Lê Văn Tám/);
+    assert.match(reply, /Bản đồ đã cập nhật tuyến này/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('park confirmation with đi plus short park name routes Lê Văn Tám', async () => {
+  const originalFetch = globalThis.fetch;
+  let callbackArgs = null;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic named park confirmation');
+  };
+
+  const places = [
+    { ...DESTINATION_A, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'chạy bộ'], description_vi: 'Công viên nhiều cây ở rìa trung tâm.' },
+    { ...DESTINATION_B, type: 'park', district: 'Quận 1', tags: ['trung tâm', 'đi bộ'], description_vi: 'Mảng xanh trung tâm, hợp đi dạo.' },
+  ];
+
+  try {
+    const recommendation = `Gợi ý công viên:
+1. **Công viên Tao Đàn** — trung tâm.
+2. **Công viên Lê Văn Tám** — nhiều cây, yên hơn.
+Bạn chốt rồi mình mới vẽ tuyến.`;
+
+    const reply = await sendHermesMessage(
+      'đi Lê Văn Tám',
+      [
+        { role: 'user', content: 'có công viên nào ổn không?' },
+        { role: 'assistant', content: recommendation },
+      ],
+      {
+        places,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {
+        async get_route(args) {
+          callbackArgs = args;
+          assert.equal(args.placeName, DESTINATION_A.name);
+          assert.equal(args.fromLat, 10.7769);
+          assert.equal(args.fromLng, 106.7009);
+          assert.equal(args.toLat, DESTINATION_A.lat);
+          assert.equal(args.toLng, DESTINATION_A.lng);
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A, preference: 'coolest' };
+        },
+      },
+    );
+
+    assert.ok(callbackArgs);
+    assert.match(reply, /Công viên Lê Văn Tám/);
+    assert.doesNotMatch(reply, /Công viên Tao Đàn/);
+    assert.match(reply, /Bản đồ đã cập nhật tuyến này/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('park confirmation reply uses practical route label when service returns fastest only', async () => {
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic practical route confirmation');
+  };
+
+  const practicalRoute = {
+    ...routeFor(DESTINATION_B),
+    id: 'fastest',
+    label: 'Tuyến nhanh nhất',
+    preference: 'fastest',
+    comfortLabel: 'Tuyến thực tế',
+  };
+
+  try {
+    const recommendation = `Gợi ý công viên:
+1. **Công viên Tao Đàn** — gần, đi thực tế nhất.
+Bạn chốt rồi mình mới vẽ tuyến.`;
+
+    const reply = await sendHermesMessage(
+      'đi Tao Đàn',
+      [
+        { role: 'user', content: 'có công viên nào ổn không?' },
+        { role: 'assistant', content: recommendation },
+      ],
+      {
+        places: [{ ...DESTINATION_B, type: 'park', district: 'Quận 1', tags: ['trung tâm', 'đi bộ'], description_vi: 'Mảng xanh trung tâm.' }],
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {
+        async get_route(args) {
+          assert.equal(args.placeName, DESTINATION_B.name);
+          return { routes: [practicalRoute], selectedPlace: DESTINATION_B, preference: 'fastest' };
+        },
+      },
+    );
+
+    assert.match(reply, /Công viên Tao Đàn/);
+    assert.match(reply, /tuyến nhanh|thực tế|nhanh nhất/i);
+    assert.doesNotMatch(reply, /tuyến mát|mát tới/i);
   } finally {
     globalThis.fetch = originalFetch;
   }

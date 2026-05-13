@@ -258,12 +258,39 @@ function findPlaceMention(message = '', context = {}) {
     .find((place) => normalized.includes(normalizeSearchText(place.name))) || null;
 }
 
+function placeMentionAliases(place = {}) {
+  const normalizedName = normalizeSearchText(place.name || '');
+  const withoutCommonType = normalizedName
+    .replace(/^(cong vien|quan|cafe|ca phe|duong|hem|truc xanh)\s+/, '')
+    .trim();
+  return [normalizedName, withoutCommonType]
+    .filter((alias, index, aliases) => alias && alias.length >= 4 && aliases.indexOf(alias) === index)
+    .sort((first, second) => second.length - first.length);
+}
+
+function findRecommendedPlaceMention(message = '', recommendations = []) {
+  const normalized = normalizeSearchText(message);
+  return recommendations
+    .filter((place) => place?.name)
+    .map((place) => ({
+      place,
+      index: placeMentionAliases(place)
+        .map((alias) => normalized.indexOf(alias))
+        .filter((matchIndex) => matchIndex >= 0)
+        .sort((first, second) => first - second)[0] ?? -1,
+    }))
+    .filter(({ index }) => index >= 0)
+    .sort((first, second) => first.index - second.index || String(second.place.name).length - String(first.place.name).length)[0]?.place || null;
+}
+
 function formatLocalRouteReply(routeResult = {}, fallbackPlace = null, preference = 'fastest') {
   const route = routeResult.routes?.[0];
   if (!route) return null;
 
   const destinationName = routeResult.selectedPlace?.name || fallbackPlace?.name || 'điểm đến';
-  const preferenceLabel = preference === 'coolest' ? 'mát' : 'nhanh';
+  const effectivePreference = normalizeRoutePreference(route.preference || routeResult.preference || preference);
+  const routeLabel = normalizeSearchText(route.label || '');
+  const preferenceLabel = effectivePreference === 'coolest' && !routeLabel.includes('nhanh') ? 'mát' : 'nhanh/thực tế';
   const distance = route.distanceText || `${Math.round((route.distance || 0) / 100) / 10} km`;
   const duration = route.durationText || `${Math.round((route.duration || 0) / 60)} phút`;
   const comfort = Number.isFinite(Number(route.comfortScore))
@@ -324,11 +351,20 @@ function extractLastRecommendedPlaces(history = [], context = {}) {
   for (const message of assistantMessages) {
     const content = String(message.content || '');
     const normalizedContent = normalizeSearchText(content);
-    if (!includesAny(normalizedContent, ['goi y', 'chot', 'toi moi ve tuyen', 'neu muon di'])) continue;
+    if (
+      !includesAny(normalizedContent, ['goi y', 'chot', 'toi moi ve tuyen', 'neu muon di', 'chua ve tuyen', 'ban chon', 'cong vien', 'nha hang', 'ca phe'])
+      && !/\b[12]\s*\./.test(normalizedContent)
+    ) continue;
 
     const matches = places
       .filter((place) => place?.name)
-      .map((place) => ({ place, index: normalizedContent.indexOf(normalizeSearchText(place.name)) }))
+      .map((place) => ({
+        place,
+        index: placeMentionAliases(place)
+          .map((alias) => normalizedContent.indexOf(alias))
+          .filter((matchIndex) => matchIndex >= 0)
+          .sort((first, second) => first - second)[0] ?? -1,
+      }))
       .filter(({ index }) => index >= 0)
       .sort((first, second) => first.index - second.index)
       .map(({ place }) => place);
@@ -344,11 +380,14 @@ function extractLastRecommendedPlaces(history = [], context = {}) {
 }
 
 async function tryLocalRecommendationConfirmation(userMessage = '', history = [], callbacks = {}, context = {}) {
-  if (!isConfirmationIntent(userMessage)) return null;
   const recommendations = extractLastRecommendedPlaces(history, context);
   if (!recommendations.length) return null;
+  const mentionedPlace = findRecommendedPlaceMention(userMessage, recommendations);
+  const normalizedMessage = normalizeSearchText(userMessage);
+  const directNamedConfirmation = mentionedPlace && includesAny(normalizedMessage, ['di ', 'den ', 'toi ', 'chot', 'chon', 'ok']);
+  if (!isConfirmationIntent(userMessage) && !directNamedConfirmation) return null;
 
-  const place = recommendations[Math.min(confirmationIndex(userMessage), recommendations.length - 1)];
+  const place = mentionedPlace || recommendations[Math.min(confirmationIndex(userMessage), recommendations.length - 1)];
   if (!place) return null;
   const userLocation = context.userLocation || FIXED_USER_LOCATION;
   const args = normalizeRouteToolArgs({
