@@ -10,9 +10,19 @@ import { createLatestRouteRunner } from './services/latestRouteRunner.js'
 import { getAlternativeRoutes } from './services/routeService.js'
 import { getWeather } from './services/weatherService.js'
 import { HCM_PLACES } from './data/hcmPlaces.js'
-import { USER_LOCATION, HCM_CENTER } from './config.js'
+import { DEFAULT_DEMO_ORIGIN, HCM_CENTER, USER_LOCATION } from './config.js'
 import { normalizeRoutePreference, normalizeRouteToolArgs } from './services/routeContract.js'
 import { createPlacePopupSelection, createSearchPlace } from './services/placePopupFlow.js'
+import { startGpsWatch } from './services/gpsLocation.js'
+import {
+  createGpsPlace,
+  createManualPlace,
+  createPlaceRegistry,
+  createRegistryPlace,
+  getRenderablePlaces,
+  resolveActiveOrigin,
+  upsertRegistryPlace,
+} from './services/placeRegistry.js'
 import {
   createValidationSnapshot,
   sanitizeValidationEvent,
@@ -40,6 +50,10 @@ function mergeCategoryFallbackPlaces(category, nextPlaces = []) {
   return mergedPlaces
 }
 
+function findPlaceById(id) {
+  return HCM_PLACES.find((place) => place.id === id) || null
+}
+
 function getAqiStatus(aqi) {
   if (aqi > 150) return 'unhealthy'
   if (aqi > 50) return 'moderate'
@@ -55,11 +69,34 @@ function App() {
   const [selectedStationId, setSelectedStationId] = useState(null)
   const [mapTheme, setMapTheme] = useState('dark')
   const [places, setPlaces] = useState(HCM_PLACES)
+  const [placeRegistry, setPlaceRegistry] = useState(() => createPlaceRegistry(HCM_PLACES))
   const [selectedPlace, setSelectedPlace] = useState(null)
+  const defaultOriginPlace = useMemo(() => createRegistryPlace(findPlaceById(DEFAULT_DEMO_ORIGIN.id) || USER_LOCATION, {
+    ...DEFAULT_DEMO_ORIGIN,
+    name: DEFAULT_DEMO_ORIGIN.label,
+    source: 'default',
+    role: 'origin',
+    important: true,
+  }), [])
+  const [manualOrigin, setManualOrigin] = useState(null)
+  const [manualDestination, setManualDestination] = useState(null)
+  const [gpsPlace, setGpsPlace] = useState(null)
+  const [gpsEnabled, setGpsEnabled] = useState(false)
+  const [gpsStatus, setGpsStatus] = useState('idle')
+  const [gpsError, setGpsError] = useState(null)
+  const gpsWatcherRef = useRef(null)
+  const gpsRouteRefreshKeyRef = useRef('')
+  const [endpointMode, setEndpointMode] = useState('destination')
+  const activeOrigin = useMemo(() => resolveActiveOrigin({
+    gpsEnabled,
+    gpsPlace,
+    manualOrigin,
+    defaultOrigin: defaultOriginPlace,
+  }), [defaultOriginPlace, gpsEnabled, gpsPlace, manualOrigin])
   const [routes, setRoutes] = useState([])
   const [routeCandidates, setRouteCandidates] = useState([])
   const [weather, setWeather] = useState(null)
-  const [userLocation] = useState(USER_LOCATION)
+  const userLocation = activeOrigin || USER_LOCATION
   const [flyToLocation, setFlyToLocation] = useState(null)
   const [userMemory, setUserMemory] = useState(() => window.localStorage.getItem(MEMORY_KEY) || '')
   const [userPins, setUserPins] = useState(() => {
@@ -67,6 +104,12 @@ function App() {
   })
 
   const liveStations = useMemo(() => stations.filter((station) => station.live), [])
+  const activeDestination = manualDestination || selectedPlace
+  const visiblePlaces = useMemo(() => getRenderablePlaces(placeRegistry, {
+    selectedPlace,
+    activeOrigin,
+    activeDestination,
+  }), [activeDestination, activeOrigin, placeRegistry, selectedPlace])
 
   const recordValidationEvent = useCallback((event) => {
     validationEventsRef.current = [
@@ -98,6 +141,10 @@ function App() {
       window.clearInterval(intervalId)
     }
   }, [loadLiveAqi])
+
+  useEffect(() => () => {
+    gpsWatcherRef.current?.stop?.()
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -152,20 +199,88 @@ function App() {
     setUserPins((currentPins) => savePins(currentPins.filter((pin) => pin.id !== pinId)))
   }, [savePins])
 
+  const rememberRegistryPlace = useCallback((place) => {
+    const normalized = createRegistryPlace(place)
+    if (!normalized) return null
+    setPlaceRegistry((currentRegistry) => upsertRegistryPlace(currentRegistry, normalized))
+    return normalized
+  }, [])
 
+  const applyManualEndpoint = useCallback((lngLat, role = endpointMode) => {
+    const manualPlace = createManualPlace({
+      lat: lngLat?.lat,
+      lng: lngLat?.lng,
+      role,
+    })
+    if (!manualPlace) return null
+    rememberRegistryPlace(manualPlace)
+    setSelectedStationId(null)
+    setFlyToLocation({ lat: manualPlace.lat, lng: manualPlace.lng, zoom: 14, id: manualPlace.id })
+    if (manualPlace.role === 'origin') {
+      setManualOrigin(manualPlace)
+      setGpsEnabled(false)
+      setGpsStatus('manual')
+    } else {
+      setManualDestination(manualPlace)
+      setSelectedPlace(manualPlace)
+    }
+    recordValidationEvent({
+      type: 'manual_endpoint_selected',
+      role: manualPlace.role,
+      place: manualPlace,
+    })
+    return manualPlace
+  }, [endpointMode, recordValidationEvent, rememberRegistryPlace])
+
+  const enableGpsOrigin = useCallback(() => {
+    // Không gọi GPS nếu bạn chưa bật: watchPosition starts only from this explicit action.
+    if (gpsEnabled && gpsWatcherRef.current) {
+      gpsWatcherRef.current.stop?.()
+      gpsWatcherRef.current = null
+      setGpsEnabled(false)
+      setGpsStatus('idle')
+      return
+    }
+
+    setGpsEnabled(true)
+    setGpsStatus('watching')
+    setGpsError(null)
+    const watcher = startGpsWatch({
+      onSuccess(position) {
+        const nextGpsPlace = createGpsPlace(position)
+        if (!nextGpsPlace) return
+        setGpsPlace(nextGpsPlace)
+        setGpsStatus('active')
+        rememberRegistryPlace(nextGpsPlace)
+        setFlyToLocation({ lat: nextGpsPlace.lat, lng: nextGpsPlace.lng, zoom: 15, id: nextGpsPlace.id })
+        recordValidationEvent({
+          type: 'gps_position',
+          origin: { lat: nextGpsPlace.lat, lng: nextGpsPlace.lng, source: 'gps' },
+          heading: nextGpsPlace.heading,
+        })
+      },
+      onError(error) {
+        setGpsError(error.message)
+        setGpsStatus('error')
+        recordValidationEvent({ type: 'gps_error', error: error.message })
+      },
+    })
+    gpsWatcherRef.current = watcher
+    if (!watcher.ok) setGpsEnabled(false)
+  }, [gpsEnabled, recordValidationEvent, rememberRegistryPlace])
 
   const runRouteCalculation = useCallback(async ({
     toLat,
     toLng,
-    fromLat = userLocation.lat,
-    fromLng = userLocation.lng,
+    fromLat = activeOrigin?.lat ?? userLocation.lat,
+    fromLng = activeOrigin?.lng ?? userLocation.lng,
     preference = 'fastest',
     candidateMode = null,
   }) => {
     const routePreference = normalizeRoutePreference(preference)
     const routeEvent = {
       type: 'route_request',
-      origin: { lat: fromLat, lng: fromLng },
+      origin: { lat: fromLat, lng: fromLng, source: activeOrigin?.source || userLocation.source || 'default' },
       destination: { lat: toLat, lng: toLng },
       preference: routePreference,
       candidateMode: candidateMode || 'single',
@@ -206,46 +321,52 @@ function App() {
       recordValidationEvent({ ...routeEvent, type: 'route_error', error: error.message })
       throw error
     }
-  }, [recordValidationEvent, userLocation])
+  }, [activeOrigin, recordValidationEvent, userLocation])
 
   const handleSelectPlace = useCallback((place) => {
-    const selection = createPlacePopupSelection(place)
+    const registryPlace = rememberRegistryPlace(place) || place
+    const selection = createPlacePopupSelection(registryPlace)
     if (!selection) return
     setSelectedStationId(null)
     setSelectedPlace(selection.selectedPlace)
+    setManualDestination(null)
     setFlyToLocation(selection.flyToLocation)
-  }, [])
+  }, [rememberRegistryPlace])
 
   const handleSearchSelect = useCallback((location) => {
     const searchPlace = createSearchPlace(location)
     if (!searchPlace) return
-    const selection = createPlacePopupSelection(searchPlace)
+    const registryPlace = rememberRegistryPlace({ ...searchPlace, source: 'search', role: 'destination' }) || searchPlace
+    const selection = createPlacePopupSelection(registryPlace)
     const pin = {
-      id: searchPlace.id,
-      label: searchPlace.name,
-      lat: searchPlace.lat,
-      lng: searchPlace.lng,
+      id: registryPlace.id,
+      label: registryPlace.name,
+      lat: registryPlace.lat,
+      lng: registryPlace.lng,
     }
     setSelectedStationId(null)
     setFlyToLocation(selection.flyToLocation)
     setSelectedPlace(selection.selectedPlace)
+    setManualDestination(registryPlace)
     setUserPins((currentPins) => {
       const withoutSamePin = currentPins.filter((item) => item.id !== pin.id)
       return savePins([...withoutSamePin, pin].slice(-12))
     })
-  }, [savePins])
+  }, [rememberRegistryPlace, savePins])
 
   const drawRoutes = useCallback(async (place = selectedPlace, preference = 'fastest') => {
     const target = place || places[0]
     if (!target) return []
-    setSelectedPlace(target)
-    const result = await runRouteCalculation({ toLat: target.lat, toLng: target.lng, preference })
+    const registryTarget = rememberRegistryPlace({ ...target, role: 'destination' }) || target
+    setSelectedPlace(registryTarget)
+    setManualDestination(registryTarget.source === 'manual' ? registryTarget : null)
+    const result = await runRouteCalculation({ toLat: registryTarget.lat, toLng: registryTarget.lng, preference })
     return result.stale ? [] : result.routes
-  }, [places, runRouteCalculation, selectedPlace])
+  }, [places, rememberRegistryPlace, runRouteCalculation, selectedPlace])
 
   const handleRouteToPlace = useCallback(async (place = selectedPlace) => {
     if (!place) return []
-    const target = place || selectedPlace
+    const target = rememberRegistryPlace({ ...(place || selectedPlace), role: 'destination' }) || place || selectedPlace
     setSelectedPlace(target)
     const result = await runRouteCalculation({
       toLat: target.lat,
@@ -254,12 +375,26 @@ function App() {
       candidateMode: 'cool',
     })
     return result.stale ? [] : result.routes
-  }, [runRouteCalculation, selectedPlace])
+  }, [rememberRegistryPlace, runRouteCalculation, selectedPlace])
 
   const handleSelectRouteCandidate = useCallback((candidate) => {
     if (!candidate) return
     setRoutes([candidate])
   }, [])
+
+  useEffect(() => {
+    if (!gpsEnabled || !gpsPlace || !activeDestination || routes.length === 0) return
+    const key = `${gpsPlace.lat},${gpsPlace.lng}->${activeDestination.id || activeDestination.lat}`
+    if (gpsRouteRefreshKeyRef.current === key) return
+    gpsRouteRefreshKeyRef.current = key
+    runRouteCalculation({
+      toLat: activeDestination.lat,
+      toLng: activeDestination.lng,
+      fromLat: gpsPlace.lat,
+      fromLng: gpsPlace.lng,
+      preference: 'coolest',
+    }).catch(() => {})
+  }, [activeDestination, gpsEnabled, gpsPlace, routes.length, runRouteCalculation])
 
   const navigateMap = useCallback(async ({ placeName, lat, lng, preference } = {}) => {
     const normalized = placeName?.trim().toLowerCase()
@@ -268,33 +403,36 @@ function App() {
       : null
 
     if (match) {
-      setSelectedPlace(match)
-      setFlyToLocation({ lat: match.lat, lng: match.lng, zoom: 15, id: match.id })
-      const nextRoutes = await drawRoutes(match, preference || 'fastest')
-      return { selectedPlace: match, routes: nextRoutes }
+      const registryMatch = rememberRegistryPlace({ ...match, source: match.source || 'agent', role: 'destination' }) || match
+      setSelectedPlace(registryMatch)
+      setFlyToLocation({ lat: registryMatch.lat, lng: registryMatch.lng, zoom: 15, id: registryMatch.id })
+      const nextRoutes = await drawRoutes(registryMatch, preference || 'fastest')
+      return { selectedPlace: registryMatch, routes: nextRoutes }
     }
 
     if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
-      const manualPlace = { id: `agent-${lat}-${lng}`, name: placeName || 'Điểm đã chọn', type: 'restaurant', lat, lng, description_vi: 'Điểm được chọn từ cuộc trò chuyện.' }
-      setSelectedPlace(manualPlace)
-      setFlyToLocation({ lat: manualPlace.lat, lng: manualPlace.lng, zoom: 15, id: manualPlace.id })
-      const nextRoutes = await drawRoutes(manualPlace, preference || 'fastest')
-      return { selectedPlace: manualPlace, routes: nextRoutes }
+      const agentPlace = rememberRegistryPlace({ id: `agent-${lat}-${lng}`, name: placeName || 'Điểm đã chọn', type: 'place', source: 'agent', role: 'destination', lat, lng, description_vi: 'Điểm được chọn từ cuộc trò chuyện.' })
+      setSelectedPlace(agentPlace)
+      setFlyToLocation({ lat: agentPlace.lat, lng: agentPlace.lng, zoom: 15, id: agentPlace.id })
+      const nextRoutes = await drawRoutes(agentPlace, preference || 'fastest')
+      return { selectedPlace: agentPlace, routes: nextRoutes }
     }
 
     return { ok: false, error: 'Không tìm thấy địa điểm trên bản đồ hiện tại.' }
-  }, [drawRoutes, places])
+  }, [drawRoutes, places, rememberRegistryPlace])
 
   const toolCallbacks = useMemo(() => ({
     async search_places(args = {}) {
       const category = args.category || 'restaurant'
-      const result = await searchPlaces(category, args.lat ?? userLocation.lat, args.lng ?? userLocation.lng, args.radius || 2600)
+      const originLat = args.lat ?? activeOrigin?.lat ?? userLocation.lat
+      const originLng = args.lng ?? activeOrigin?.lng ?? userLocation.lng
+      const result = await searchPlaces(category, originLat, originLng, args.radius || 2600)
       const categoryPlaces = mergeCategoryFallbackPlaces(category, result.places)
       recordValidationEvent({
         type: 'tool_result',
         toolName: 'search_places',
         category,
-        origin: { lat: args.lat ?? userLocation.lat, lng: args.lng ?? userLocation.lng },
+        origin: { lat: originLat, lng: originLng, source: activeOrigin?.source || userLocation.source || 'default' },
         selectedPlace: null,
         routeCount: 0,
         ok: true,
@@ -311,23 +449,26 @@ function App() {
       const toLng = routeArgs.toLng ?? target?.lng
       if (!Number.isFinite(Number(toLat)) || !Number.isFinite(Number(toLng))) return { ok: false, error: 'Chưa có điểm đến để tính đường.' }
       const preference = routeArgs.preference
+      const originLat = routeArgs.fromLat ?? activeOrigin?.lat ?? userLocation.lat
+      const originLng = routeArgs.fromLng ?? activeOrigin?.lng ?? userLocation.lng
       const result = await runRouteCalculation({
         toLat,
         toLng,
-        fromLat: routeArgs.fromLat ?? userLocation.lat,
-        fromLng: routeArgs.fromLng ?? userLocation.lng,
+        fromLat: originLat,
+        fromLng: originLng,
         preference,
       })
       const singleRoute = result.stale ? [] : result.routes
       if (target) {
-        setSelectedPlace(target)
-        setFlyToLocation({ lat: toLat, lng: toLng, zoom: 15, id: target.id })
+        const registryTarget = rememberRegistryPlace({ ...target, role: 'destination' }) || target
+        setSelectedPlace(registryTarget)
+        setFlyToLocation({ lat: toLat, lng: toLng, zoom: 15, id: registryTarget.id })
       }
       recordValidationEvent({
         type: 'tool_result',
         toolName: 'get_route',
         preference,
-        origin: { lat: routeArgs.fromLat ?? userLocation.lat, lng: routeArgs.fromLng ?? userLocation.lng },
+        origin: { lat: originLat, lng: originLng, source: activeOrigin?.source || userLocation.source || 'default' },
         destination: { lat: toLat, lng: toLng },
         selectedPlace: target || null,
         routeCount: singleRoute.length,
@@ -352,12 +493,14 @@ function App() {
       return result
     },
     async get_current_environment(args = {}) {
-      const nextWeather = await getWeather(args.lat ?? userLocation.lat, args.lng ?? userLocation.lng)
+      const originLat = args.lat ?? activeOrigin?.lat ?? userLocation.lat
+      const originLng = args.lng ?? activeOrigin?.lng ?? userLocation.lng
+      const nextWeather = await getWeather(originLat, originLng)
       setWeather(nextWeather)
       recordValidationEvent({
         type: 'tool_result',
         toolName: 'get_current_environment',
-        origin: { lat: args.lat ?? userLocation.lat, lng: args.lng ?? userLocation.lng },
+        origin: { lat: originLat, lng: originLng, source: activeOrigin?.source || userLocation.source || 'default' },
         ok: true,
         note: `AQI ${nextWeather.aqi ?? 'n/a'}, ${nextWeather.temp ?? 'n/a'}°C`,
       })
@@ -373,17 +516,21 @@ function App() {
       setUserMemory(nextMemory)
       return { ok: true, memory: nextMemory }
     },
-  }), [navigateMap, places, recordValidationEvent, runRouteCalculation, selectedPlace, userMemory, userLocation])
+  }), [activeOrigin, navigateMap, places, recordValidationEvent, rememberRegistryPlace, runRouteCalculation, selectedPlace, userMemory, userLocation])
 
   const appContext = useMemo(() => ({
     places,
+    placeRegistry,
     selectedPlace,
+    activeOrigin,
+    activeDestination,
+    gpsStatus,
     routes,
     weather,
     userMemory,
     userLocation,
     mapCenter: userLocation ? [userLocation.lng, userLocation.lat] : HCM_CENTER,
-  }), [places, selectedPlace, routes, weather, userMemory, userLocation])
+  }), [activeDestination, activeOrigin, gpsStatus, placeRegistry, places, selectedPlace, routes, weather, userMemory, userLocation])
 
   useEffect(() => {
     window.__MAPMAT_VALIDATION__ = {
@@ -397,6 +544,10 @@ function App() {
           userMemory,
           userPins,
           userLocation,
+          activeOrigin,
+          activeDestination,
+          gpsStatus,
+          placeRegistry,
           mapCenter: appContext.mapCenter,
           validationEvents: validationEventsRef.current,
         })
@@ -425,10 +576,21 @@ function App() {
       resetTransientState() {
         setSelectedStationId(null)
         setSelectedPlace(null)
+        setManualDestination(null)
         setRoutes([])
         setRouteCandidates([])
         setFlyToLocation(null)
         return { ok: true }
+      },
+      selectManualEndpoint(lat, lng, role = endpointMode) {
+        const place = applyManualEndpoint({ lat, lng }, role)
+        return { ok: Boolean(place), place: summarizePlace(place) }
+      },
+      getPlaceRegistry() {
+        return placeRegistry.map(summarizePlace)
+      },
+      getVisiblePlaces() {
+        return visiblePlaces.map(summarizePlace)
       },
     }
 
@@ -440,10 +602,17 @@ function App() {
     handleRouteToPlace,
     handleSelectPlace,
     handleSelectRouteCandidate,
+    applyManualEndpoint,
     places,
+    placeRegistry,
+    visiblePlaces,
     routeCandidates,
     routes,
     selectedPlace,
+    activeOrigin,
+    activeDestination,
+    gpsStatus,
+    endpointMode,
     userLocation,
     userMemory,
     userPins,
@@ -462,6 +631,36 @@ function App() {
       {isFetching && (
         <div className="realtime-loading" role="status">⏳ Đang tải dữ liệu realtime...</div>
       )}
+      <section className="location-controls" aria-label="Chọn vị trí và đầu cuối tuyến">
+        <button
+          className={`location-chip${gpsEnabled ? ' active' : ''}`}
+          type="button"
+          onClick={enableGpsOrigin}
+          aria-pressed={gpsEnabled}
+        >
+          {gpsEnabled ? 'GPS đang bật' : 'Bật vị trí hiện tại'}
+        </button>
+        <button
+          className={`location-chip${endpointMode === 'origin' ? ' active' : ''}`}
+          type="button"
+          onClick={() => setEndpointMode('origin')}
+          aria-pressed={endpointMode === 'origin'}
+        >
+          Chọn điểm đi
+        </button>
+        <button
+          className={`location-chip${endpointMode === 'destination' ? ' active' : ''}`}
+          type="button"
+          onClick={() => setEndpointMode('destination')}
+          aria-pressed={endpointMode === 'destination'}
+        >
+          Chọn điểm đến
+        </button>
+        <span className="location-status" aria-live="polite">
+          {gpsStatus === 'error' ? `GPS lỗi, dùng ${activeOrigin?.name || 'điểm mặc định'}` : `Đi từ: ${activeOrigin?.name || 'điểm mặc định'}`}
+        </span>
+        {gpsError && <span className="location-error">{gpsError}</span>}
+      </section>
       <main className="map-stage">
         <Map
           key={mapTheme}
@@ -470,7 +669,7 @@ function App() {
           onSelectStation={setSelectedStationId}
           mapTheme={mapTheme}
           routes={routes}
-          places={places}
+          places={visiblePlaces}
           selectedPlace={selectedPlace}
           onSelectPlace={handleSelectPlace}
           onRouteToPlace={handleRouteToPlace}
@@ -479,6 +678,8 @@ function App() {
           userPins={userPins}
           onAddPin={addPin}
           onRemovePin={removePin}
+          endpointMode={endpointMode}
+          onMapEndpointSelect={applyManualEndpoint}
           flyToLocation={flyToLocation}
           flyToTarget={flyToLocation}
         />

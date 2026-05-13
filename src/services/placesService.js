@@ -4,10 +4,44 @@ import { fallbackPlaces, PLACE_CATEGORIES } from '../data/hcmPlaces.js';
 const HCM_CENTER = [106.7009, 10.7769];
 const osmTypeByCategory = Object.fromEntries(PLACE_CATEGORIES.map((item) => [item.id, item.osm]));
 
-function buildOverpassQuery(type, lat, lng, radius) {
-  const osm = osmTypeByCategory[type] || 'restaurant';
-  if (type === 'park') {
+export function getOsmCategoryMapping() {
+  return {
+    ...osmTypeByCategory,
+    transit: 'transit_station',
+    metro: 'transit_station',
+    subway: 'transit_station',
+    university: 'university',
+    college: 'university',
+    school: 'university',
+    park: 'park',
+    restaurant: 'restaurant',
+    unknown: 'generic',
+  };
+}
+
+function normalizeCategory(type = '') {
+  const normalized = String(type || '').trim().toLowerCase();
+  if (['metro', 'subway', 'station', 'transit_station', 'transit'].includes(normalized)) return 'transit';
+  if (['university', 'college', 'school', 'education'].includes(normalized)) return 'university';
+  if (['park', 'green', 'green_space', 'green-space'].includes(normalized)) return 'park';
+  if (PLACE_CATEGORIES.some((category) => category.id === normalized)) return normalized;
+  return 'generic';
+}
+
+export function buildOverpassQuery(type, lat, lng, radius) {
+  const category = normalizeCategory(type);
+  const osm = osmTypeByCategory[category] || 'restaurant';
+  if (category === 'park') {
     return `[out:json][timeout:12];(node["leisure"="park"](around:${radius},${lat},${lng});way["leisure"="park"](around:${radius},${lat},${lng});node["amenity"="park"](around:${radius},${lat},${lng}););out center tags 20;`;
+  }
+  if (category === 'transit') {
+    return `[out:json][timeout:12];(node["railway"="station"](around:${radius},${lat},${lng});way["railway"="station"](around:${radius},${lat},${lng});node["station"="subway"](around:${radius},${lat},${lng});node["public_transport"="station"](around:${radius},${lat},${lng}););out center tags 20;`;
+  }
+  if (category === 'university') {
+    return `[out:json][timeout:12];(node["amenity"="university"](around:${radius},${lat},${lng});way["amenity"="university"](around:${radius},${lat},${lng});node["amenity"="college"](around:${radius},${lat},${lng});way["amenity"="college"](around:${radius},${lat},${lng}););out center tags 20;`;
+  }
+  if (category === 'generic') {
+    return `[out:json][timeout:12];(node["name"](around:${radius},${lat},${lng});way["name"](around:${radius},${lat},${lng}););out center tags 20;`;
   }
   return `[out:json][timeout:12];(node["amenity"="${osm}"](around:${radius},${lat},${lng});way["amenity"="${osm}"](around:${radius},${lat},${lng}););out center tags 20;`;
 }
@@ -28,20 +62,21 @@ function normalizePlace(element, type) {
 }
 
 export async function searchPlaces(type, lat = HCM_CENTER[1], lng = HCM_CENTER[0], radius = 2500) {
+  const category = normalizeCategory(type);
   try {
     const response = await fetch(API_CONFIG.overpass, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-      body: new URLSearchParams({ data: buildOverpassQuery(type, lat, lng, radius) })
+      body: new URLSearchParams({ data: buildOverpassQuery(category, lat, lng, radius) })
     });
     if (!response.ok) throw new Error(`Overpass trả mã ${response.status}`);
     const data = await response.json();
-    const places = (data.elements || []).map((element) => normalizePlace(element, type)).filter(Boolean);
+    const places = (data.elements || []).map((element) => normalizePlace(element, category)).filter(Boolean);
     if (!places.length) throw new Error('Overpass không tìm thấy địa điểm gần đây');
     return { places, source: 'overpass', error: null };
   } catch (error) {
     return {
-      places: fallbackPlaces(type),
+      places: category === 'generic' ? [] : fallbackPlaces(category),
       source: 'fallback',
       error: `Overpass đang dở chứng nên dùng dữ liệu TP.HCM có sẵn. Lý do: ${error.message}`
     };

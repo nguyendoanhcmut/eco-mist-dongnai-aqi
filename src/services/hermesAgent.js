@@ -4,14 +4,14 @@ import { normalizeRoutePreference, normalizeRouteText, normalizeRouteToolArgs } 
 
 const MEMORY_KEY = 'mapmat_memory';
 const MAX_TOOL_ROUNDS = 3;
-const FIXED_USER_LOCATION = { lat: 10.7769, lng: 106.7009 };
+const DEFAULT_USER_LOCATION = { lat: 10.8012, lng: 106.7406, source: 'default', label: 'Ga Metro Thảo Điền' };
 const RECOMMENDATION_FLOW_RULES = `LUỒNG GỢI Ý:
 - Khi user hỏi gợi ý chỗ/area ở HCMC, gom sở thích qua nhiều lượt: xanh/mát/yên, cà phê/ăn uống, khoảng cách, quận, thời điểm.
-- Dùng ngữ cảnh địa điểm HCMC và vị trí cố định lat=10.7769,lng=106.7009; không hỏi browser/current location.
+- Dùng active route origin trong ngữ cảnh app (GPS nếu user bật, manual/selected nếu có, nếu không thì demo origin); không hỏi browser/current location khi app đã có origin.
 - Trả lời thân thiện, tự nhiên bằng gợi ý phù hợp, kèm lý do ngắn gắn với sở thích user.
 - Không in tọa độ lat/lng thô trong câu trả lời trừ khi user hỏi rõ tọa độ.
 - Chưa gọi get_route/navigate_map và chưa vẽ tuyến trong pha gợi ý.
-- Chỉ khi user xác nhận rõ như ok/chốt/đi gợi ý 1/chọn chỗ đó thì mới resolve đúng gợi ý và gọi get_route từ vị trí cố định.`;
+- Chỉ khi user xác nhận rõ như ok/chốt/đi gợi ý 1/chọn chỗ đó thì mới resolve đúng gợi ý và gọi get_route từ active origin.`;
 
 export const AGENT_TOOLS = [
   {
@@ -36,7 +36,7 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'get_route',
-      description: 'Get one contextual route from the fixed user location to a clear destination. Preference is optional; use coolest for explicit cool, green, shady, mát, thoáng wording.',
+      description: 'Get one contextual route from the active route origin to a clear destination. Preference is optional; use coolest for explicit cool, green, shady, mát, thoáng wording.',
       parameters: {
         type: 'object',
         properties: {
@@ -148,11 +148,11 @@ function summarizePlace(place) {
 }
 
 function buildContext(context = {}) {
-  const userLocation = context.userLocation;
+  const userLocation = context.activeOrigin || context.userLocation;
   const mapCenter = context.mapCenter;
   return [
     Number.isFinite(Number(userLocation?.lat)) && Number.isFinite(Number(userLocation?.lng))
-      ? `Vị trí cố định của người dùng: lat=${userLocation.lat}, lng=${userLocation.lng}${userLocation.label ? ` (${userLocation.label})` : ''}. Dùng tọa độ này làm mặc định cho weather, search_places, get_current_environment và get_route khi args thiếu vị trí.`
+      ? `Active route origin của người dùng: lat=${userLocation.lat}, lng=${userLocation.lng}, source=${userLocation.source || 'default'}${userLocation.label || userLocation.name ? ` (${userLocation.label || userLocation.name})` : ''}. Dùng tọa độ này làm mặc định cho weather, search_places, get_current_environment và get_route khi args thiếu vị trí.`
       : '',
     Array.isArray(mapCenter) && mapCenter.length >= 2 ? `Tâm bản đồ hiện tại: lng=${mapCenter[0]}, lat=${mapCenter[1]}` : '',
     context.mood ? `Mood người dùng: ${context.mood}` : '',
@@ -389,7 +389,7 @@ async function tryLocalRecommendationConfirmation(userMessage = '', history = []
 
   const place = mentionedPlace || recommendations[Math.min(confirmationIndex(userMessage), recommendations.length - 1)];
   if (!place) return null;
-  const userLocation = context.userLocation || FIXED_USER_LOCATION;
+  const userLocation = context.activeOrigin || context.userLocation || DEFAULT_USER_LOCATION;
   const args = normalizeRouteToolArgs({
     placeName: place.name,
     fromLat: userLocation.lat,

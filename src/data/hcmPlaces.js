@@ -6,11 +6,13 @@ export const PLACE_CATEGORIES = [
   { id: 'hotel', label: 'Nghỉ', icon: '🏨', osm: 'hotel' },
   { id: 'coworking', label: 'Coworking', icon: '💻', osm: 'coworking_space' },
   { id: 'mall', label: 'Mall', icon: '🏬', osm: 'mall' },
-  { id: 'bar', label: 'Uống', icon: '🍺', osm: 'bar' }
+  { id: 'bar', label: 'Uống', icon: '🍺', osm: 'bar' },
+  { id: 'transit', label: 'Metro', icon: '🚇', osm: 'transit_station' },
+  { id: 'university', label: 'Đại học', icon: '🎓', osm: 'university' }
 ];
 
-function p(id, name, type, district, lat, lng, tags, description_vi) {
-  return { id, name, type, district, lat, lng, tags, description_vi };
+function p(id, name, type, district, lat, lng, tags, description_vi, extra = {}) {
+  return { id, name, type, district, lat, lng, tags, description_vi, ...extra };
 }
 
 export const HCM_PLACES = [
@@ -40,6 +42,12 @@ export const HCM_PLACES = [
   p('le-thi-rieng-park', 'Công viên Lê Thị Riêng', 'park', 'Quận 10', 10.7724, 106.6697, ['cây xanh', 'đi bộ', 'gia đình'], 'Công viên nhiều cây ở Quận 10, là điểm fallback tốt cho khu tây trung tâm.'),
   p('thu-thiem-riverside-park', 'Công viên bờ sông Thủ Thiêm', 'park', 'Thủ Đức', 10.7820, 106.7180, ['ven sông', 'thoáng', 'hoàng hôn'], 'Không gian ven sông thoáng gió ở phía đông, đẹp nhất lúc chiều tối.'),
   p('phu-my-hung-crescent-park', 'Công viên Hồ Bán Nguyệt', 'park', 'Quận 7', 10.7282, 106.7189, ['ven hồ', 'đi dạo', 'thoáng'], 'Lối đi ven hồ rộng và ít ngột hơn trung tâm, hợp dạo tối ở khu nam.'),
+
+  p('ga-metro-thao-dien', 'Ga Metro Thảo Điền', 'transit', 'Thủ Đức', 10.8012, 106.7406, ['metro', 'tuyến 1', 'thảo điền'], 'Ga metro phía đông thành phố, dùng làm điểm xuất phát demo mobile thay cho các giả định cố định cũ.', { important: true }),
+  p('ga-metro-ba-son', 'Ga Metro Ba Son', 'transit', 'Quận 1', 10.7814, 106.7086, ['metro', 'tuyến 1', 'ven sông'], 'Ga metro gần Ba Son, hữu ích làm fallback transit khi tìm tuyến từ trung tâm sang phía đông.'),
+
+  p('dh-bach-khoa-ly-thuong-kiet', 'ĐH Bách Khoa TP.HCM cơ sở Lý Thường Kiệt', 'university', 'Quận 10', 10.7724, 106.6578, ['đại học', 'hcmut', 'lý thường kiệt'], 'Điểm đến demo chính ở Quận 10, dùng để kiểm tra tuyến từ metro, GPS hoặc điểm xuất phát thủ công.', { important: true }),
+  p('dh-khoa-hoc-tu-nhien-nguyen-van-cu', 'ĐH Khoa học Tự nhiên cơ sở Nguyễn Văn Cừ', 'university', 'Quận 5', 10.7627, 106.6824, ['đại học', 'nguyễn văn cừ', 'quận 5'], 'Cơ sở đại học ở phía tây trung tâm, giữ fallback giáo dục để tìm kiếm không bị lệch sang nhà hàng.'),
 
   p('pasteur-greenway', 'Đường Pasteur', 'greenway', 'Quận 3', 10.7840, 106.6940, ['cây xanh', 'đi bộ', 'trung tâm'], 'Hàng cây cổ thụ hai bên đường giúp tuyến đi bộ đỡ gắt hơn giữa trưa.'),
   p('pham-ngoc-thach-greenway', 'Đường Phạm Ngọc Thạch', 'greenway', 'Quận 3', 10.7825, 106.6942, ['cây xanh', 'đi bộ', 'nhà thờ'], 'Đường rợp bóng cây nối trung tâm với hồ Con Rùa, phù hợp tuyến ngắn mát hơn.'),

@@ -89,3 +89,26 @@ test('Overpass failure still returns curated HCMC fallback places with full meta
     globalThis.fetch = originalFetch;
   }
 });
+
+test('required Metro demo points are curated and Bến Thành is not the default demo origin', () => {
+  const metro = HCM_PLACES.find((place) => place.id === 'ga-metro-thao-dien');
+  const hcmut = HCM_PLACES.find((place) => place.id === 'dh-bach-khoa-ly-thuong-kiet');
+
+  assert.equal(metro?.name, 'Ga Metro Thảo Điền');
+  assert.equal(hcmut?.name, 'ĐH Bách Khoa TP.HCM cơ sở Lý Thường Kiệt');
+  assert.equal(metro?.important, true);
+  assert.equal(hcmut?.important, true);
+  assert.notEqual(metro?.name, 'Bến Thành');
+});
+
+test('OSM category mapping is specific for metro, university, parks, restaurants, and unknown text', async () => {
+  const { buildOverpassQuery, getOsmCategoryMapping } = await import('../services/placesService.js');
+  const mapping = getOsmCategoryMapping();
+
+  assert.match(buildOverpassQuery('transit', 10.8, 106.74, 1200), /railway"="station|public_transport"="station|station"="subway/);
+  assert.match(buildOverpassQuery('university', 10.77, 106.66, 1200), /amenity"="university|amenity"="college/);
+  assert.match(buildOverpassQuery('park', 10.77, 106.69, 1200), /leisure"="park/);
+  assert.match(buildOverpassQuery('restaurant', 10.77, 106.69, 1200), /amenity"="restaurant/);
+  assert.doesNotMatch(buildOverpassQuery('university', 10.77, 106.66, 1200), /restaurant/);
+  assert.equal(mapping.unknown, 'generic');
+});

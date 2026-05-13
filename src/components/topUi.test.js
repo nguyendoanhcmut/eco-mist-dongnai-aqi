@@ -75,6 +75,35 @@ test('Agent personality chooser UI is removed from the chat component', () => {
   assert.doesNotMatch(agentCss, /persona-toggle|matday-mode/);
 });
 
+test('mobile chrome is compact and Agent chat can collapse while preserving the mounted conversation state', () => {
+  const appCss = read('App.css');
+  const agentSource = read('components/AgentChat.jsx');
+  const agentCss = read('components/AgentChat.css');
+
+  assert.match(appCss, /@media \(max-width:\s*640px\)[\s\S]*--top-chrome-height:\s*86px/);
+  assert.match(agentSource, /isCollapsed/);
+  assert.match(agentSource, /aria-expanded=\{!isCollapsed\}/);
+  assert.match(agentSource, /agent-collapse-toggle/);
+  assert.match(agentCss, /\.agent-chat\.collapsed/);
+  assert.match(agentCss, /\.agent-chat\.collapsed\s+\.agent-chat-log/);
+  assert.doesNotMatch(agentSource, /isCollapsed\s*&&\s*null/);
+});
+
+test('mobile shell exposes GPS and manual origin-destination controls without auto-starting watchPosition', () => {
+  const appSource = read('App.jsx');
+  const mapSource = read('components/Map.jsx');
+
+  assert.match(appSource, /startGpsWatch/);
+  assert.match(appSource, /enableGpsOrigin/);
+  assert.match(appSource, /Không gọi GPS nếu bạn chưa bật/);
+  assert.match(appSource, /endpointMode/);
+  assert.match(appSource, /setEndpointMode\('origin'\)/);
+  assert.match(appSource, /setEndpointMode\('destination'\)/);
+  assert.ok(appSource.lastIndexOf('startGpsWatch') > appSource.indexOf('enableGpsOrigin'));
+  assert.match(mapSource, /onMapEndpointSelect/);
+  assert.match(mapSource, /endpointMode/);
+});
+
 test('Agent search_places callback does not select, fly, or route before confirmation', () => {
   const appSource = read('App.jsx');
   const searchPlacesCallback = appSource.match(/async search_places\(args = \{\}\) \{([\s\S]*?)\n {4}\},\n {4}async get_route/)?.[1] || '';

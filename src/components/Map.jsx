@@ -26,7 +26,11 @@ function toUserLocationGeoJson(userLocation) {
       ? [{
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [userLocation.lng, userLocation.lat] },
-        properties: {},
+        properties: {
+          source: userLocation.source || 'default',
+          heading: Number.isFinite(Number(userLocation.heading)) ? Number(userLocation.heading) : 0,
+          label: userLocation.name || userLocation.label || 'Vị trí',
+        },
       }]
       : [],
   }
@@ -97,7 +101,7 @@ function toGeoJson(stations) {
   }
 }
 
-function publishRouteDebugHandle(mapRef, routesRef) {
+function publishRouteDebugHandle(mapRef, routesRef, placesGeoJsonRef, userLocationRef, placesRef) {
   if (typeof window === 'undefined') return
 
   window.__MAPMAT_ROUTE_DEBUG__ = {
@@ -116,6 +120,20 @@ function publishRouteDebugHandle(mapRef, routesRef) {
         firstCoordinate: route.geometry.coordinates[0],
         lastCoordinate: route.geometry.coordinates.at(-1),
       }
+    },
+    getPlaceMarkerSummary() {
+      const data = placesGeoJsonRef.current?.features?.length
+        ? placesGeoJsonRef.current
+        : toPlacesGeoJson(placesRef?.current || [])
+      return {
+        count: data?.features?.length || 0,
+        names: (data?.features || []).map((feature) => feature.properties?.name).filter(Boolean),
+      }
+    },
+    getUserLocation() {
+      return userLocationRef?.current
+        ? { lat: userLocationRef.current.lat, lng: userLocationRef.current.lng, source: userLocationRef.current.source || null, heading: userLocationRef.current.heading ?? null }
+        : null
     },
     projectLngLat(lng, lat) {
       const map = mapRef.current
@@ -172,6 +190,8 @@ function Map({
   userPins = [],
   onAddPin,
   onRemovePin,
+  endpointMode = 'destination',
+  onMapEndpointSelect,
   flyToLocation = null,
   flyToTarget = null,
 }) {
@@ -188,12 +208,14 @@ function Map({
   const userPinsRef = useRef(userPins)
   const onAddPinRef = useRef(onAddPin)
   const onRemovePinRef = useRef(onRemovePin)
+  const endpointModeRef = useRef(endpointMode)
+  const onMapEndpointSelectRef = useRef(onMapEndpointSelect)
   const flyToLocationRef = useRef(flyToLocation)
-  const geoJsonRef = useRef(null)
-  const userLocationGeoJsonRef = useRef(null)
-  const userPinsGeoJsonRef = useRef(null)
-  const placesGeoJsonRef = useRef(null)
-  const selectedPlaceGeoJsonRef = useRef(null)
+  const geoJsonRef = useRef(toGeoJson(stations))
+  const userLocationGeoJsonRef = useRef(toUserLocationGeoJson(userLocation))
+  const userPinsGeoJsonRef = useRef(toUserPinsGeoJson(userPins))
+  const placesGeoJsonRef = useRef(toPlacesGeoJson(places))
+  const selectedPlaceGeoJsonRef = useRef(toSelectedPlaceGeoJson(selectedPlace))
   const pulseFrameRef = useRef(null)
   const onSelectStationRef = useRef(onSelectStation)
   const [popupPosition, setPopupPosition] = useState(null)
@@ -253,6 +275,14 @@ function Map({
   }, [onRemovePin])
 
   useEffect(() => {
+    endpointModeRef.current = endpointMode
+  }, [endpointMode])
+
+  useEffect(() => {
+    onMapEndpointSelectRef.current = onMapEndpointSelect
+  }, [onMapEndpointSelect])
+
+  useEffect(() => {
     flyToLocationRef.current = flyToTarget || flyToLocation
   }, [flyToLocation, flyToTarget])
 
@@ -298,11 +328,11 @@ function Map({
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left')
 
     map.on('load', () => {
-      map.addSource('stations', { type: 'geojson', data: geoJsonRef.current })
-      map.addSource('places', { type: 'geojson', data: placesGeoJsonRef.current })
-      map.addSource('selected-place', { type: 'geojson', data: selectedPlaceGeoJsonRef.current })
-      map.addSource('user-location', { type: 'geojson', data: userLocationGeoJsonRef.current })
-      map.addSource('user-pins', { type: 'geojson', data: userPinsGeoJsonRef.current })
+      map.addSource('stations', { type: 'geojson', data: toGeoJson(stationsRef.current) })
+      map.addSource('places', { type: 'geojson', data: toPlacesGeoJson(placesRef.current) })
+      map.addSource('selected-place', { type: 'geojson', data: toSelectedPlaceGeoJson(selectedPlaceRef.current) })
+      map.addSource('user-location', { type: 'geojson', data: toUserLocationGeoJson(userLocationRef.current) })
+      map.addSource('user-pins', { type: 'geojson', data: toUserPinsGeoJson(userPinsRef.current) })
 
       const syncGreenOverlay = () => {
         const result = syncGreenOverlayLayers(map)
@@ -342,6 +372,24 @@ function Map({
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 2,
           'circle-stroke-opacity': 0.95,
+        },
+      })
+
+      map.addLayer({
+        id: 'user-location-heading',
+        type: 'symbol',
+        source: 'user-location',
+        layout: {
+          'text-field': '▲',
+          'text-size': 15,
+          'text-rotate': ['get', 'heading'],
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+        },
+        paint: {
+          'text-color': '#bfdbfe',
+          'text-halo-color': '#0f172a',
+          'text-halo-width': 1.2,
         },
       })
 
@@ -437,7 +485,7 @@ function Map({
       })
 
       syncRouteLayer(map, routesRef.current)
-      publishRouteDebugHandle(mapRef, routesRef)
+      publishRouteDebugHandle(mapRef, routesRef, placesGeoJsonRef, userLocationRef, placesRef)
       publishGreenOverlayDebugHandle(mapRef)
 
       map.on('mouseenter', 'place-dots', () => {
@@ -505,7 +553,9 @@ function Map({
 
       map.on('click', (event) => {
         const features = map.queryRenderedFeatures(event.point, { layers: ['station-circles', 'user-pins', 'place-dots'] })
-        if (!features.length) onSelectStationRef.current(null)
+        if (features.length) return
+        onSelectStationRef.current(null)
+        onMapEndpointSelectRef.current?.(event.lngLat, endpointModeRef.current)
       })
 
       let startTime = performance.now()
@@ -596,7 +646,7 @@ function Map({
     const syncCurrentRoute = () => {
       if (disposed) return false
       const result = syncRouteLayer(map, routesRef.current)
-      publishRouteDebugHandle(mapRef, routesRef)
+      publishRouteDebugHandle(mapRef, routesRef, placesGeoJsonRef, userLocationRef, placesRef)
       return result.status !== 'deferred'
     }
 

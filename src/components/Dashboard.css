@@ -120,23 +120,35 @@
 
 @media (max-width: 900px) {
   .dashboard {
-    top: 56px;
+    top: 50px;
     right: 10px;
-    left: 10px;
+    left: auto;
     flex-wrap: wrap;
-    width: calc(100vw - 20px);
+    width: min(42vw, 210px);
     max-width: none;
-    min-height: 48px;
-    padding: 7px 10px;
-    gap: 8px;
+    min-height: 32px;
+    padding: 4px 8px;
+    gap: 5px;
   }
 
   .dashboard-status-strip {
-    gap: 7px;
+    gap: 5px;
+    overflow: hidden;
   }
 
   .clock {
-    min-width: 106px;
-    font-size: 0.82rem;
+    min-width: 0;
+    font-size: 0.72rem;
+  }
+
+  .aqi-badge,
+  .temperature-chip {
+    min-height: 22px;
+    padding: 0 6px;
+    font-size: 0.68rem;
+  }
+
+  .theme-toggle {
+    font-size: 0.7rem;
   }
 }

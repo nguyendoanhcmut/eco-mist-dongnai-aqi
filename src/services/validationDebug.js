@@ -112,6 +112,10 @@ export function createValidationSnapshot({
   weather = null,
   userMemory = '',
   userPins = [],
+  activeOrigin = null,
+  activeDestination = null,
+  gpsStatus = null,
+  placeRegistry = [],
   validationEvents = [],
 } = {}) {
   const districtCounts = places.reduce((counts, place) => {
@@ -129,13 +133,19 @@ export function createValidationSnapshot({
     mapCenter: safeMapCenter,
     state: {
       selectedPlacePresent: Boolean(selectedPlace),
+      activeOriginSource: activeOrigin?.source || null,
+      activeDestinationSource: activeDestination?.source || null,
+      gpsStatus,
       activeRouteCount: routes.length,
       routeCandidateCount: routeCandidates.length,
       placeCount: places.length,
+      registryCount: Array.isArray(placeRegistry) ? placeRegistry.length : 0,
       districtCount: districtCounts.size,
       memoryPresent: Boolean(String(userMemory || '').trim()),
       pinCount: Array.isArray(userPins) ? userPins.length : 0,
     },
+    activeOrigin: summarizePlace(activeOrigin),
+    activeDestination: summarizePlace(activeDestination),
     selectedPlace: summarizePlace(selectedPlace),
     places: {
       count: places.length,

@@ -61,6 +61,9 @@ function getAutoGreeting(date = new Date()) {
 function AgentChat({ appContext, toolCallbacks }) {
   const [input, setInput] = useState('')
   const [isScrolledUp, setIsScrolledUp] = useState(false)
+  const [isCollapsed, setIsCollapsed] = useState(() => (
+    typeof window !== 'undefined' && window.matchMedia?.('(max-width: 760px)').matches
+  ))
   const [thinkingPhrase, setThinkingPhrase] = useState(THINKING_PHRASES[0])
   const personaMode = 'chill'
   const autoGreeting = getAutoGreeting()
@@ -115,15 +118,23 @@ function AgentChat({ appContext, toolCallbacks }) {
   }
 
   return (
-    <aside className="agent-chat chill-mode" aria-label="Agent">
+    <aside className={`agent-chat chill-mode${isCollapsed ? ' collapsed' : ''}`} aria-label="Agent">
       <header className="agent-chat-header">
         <div className="agent-title">
           <strong>Agent</strong>
         </div>
         <span className="token-pill">{formatTokenEstimate(tokenEstimate)}</span>
+        <button
+          className="agent-collapse-toggle"
+          type="button"
+          aria-expanded={!isCollapsed}
+          onClick={() => setIsCollapsed((current) => !current)}
+        >
+          {isCollapsed ? 'Mở' : 'Thu'}
+        </button>
       </header>
 
-      <div className="agent-chat-log" ref={scrollRef} onScroll={updateScrollState} aria-live="polite">
+      <div className="agent-chat-log" ref={scrollRef} onScroll={updateScrollState} aria-live="polite" aria-hidden={isCollapsed}>
         {messages.length === 0 && !isLoading && (
           <div className="chat-greeting">{autoGreeting}</div>
         )}
@@ -140,13 +151,13 @@ function AgentChat({ appContext, toolCallbacks }) {
         <div ref={bottomRef} />
       </div>
 
-      {isScrolledUp && (
+      {isScrolledUp && !isCollapsed && (
         <button className="scroll-bottom-button" type="button" onClick={() => scrollToBottom('smooth')}>
           Xuống tin mới
         </button>
       )}
 
-      <form className="chat-form" onSubmit={submit}>
+      <form className="chat-form" onSubmit={submit} aria-hidden={isCollapsed}>
         <textarea
           value={input}
           onChange={(event) => setInput(event.target.value)}

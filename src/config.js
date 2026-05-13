@@ -12,7 +12,24 @@ export const API_CONFIG = {
   mapStyle: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json'
 };
 
-export const USER_LOCATION = { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn', fallback: true };
+export const DEFAULT_DEMO_ORIGIN = {
+  id: 'ga-metro-thao-dien',
+  lat: 10.8012,
+  lng: 106.7406,
+  label: 'Ga Metro Thảo Điền',
+  source: 'default',
+  fallback: true,
+};
+
+export const DEFAULT_DEMO_DESTINATION = {
+  id: 'dh-bach-khoa-ly-thuong-kiet',
+  lat: 10.7724,
+  lng: 106.6578,
+  label: 'ĐH Bách Khoa TP.HCM cơ sở Lý Thường Kiệt',
+  source: 'default',
+};
+
+export const USER_LOCATION = DEFAULT_DEMO_ORIGIN;
 
 export function getUserLocation() {
   return Promise.resolve({ ...USER_LOCATION });
