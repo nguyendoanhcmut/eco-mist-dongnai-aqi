@@ -340,6 +340,11 @@ function isFoodIntent(message = '') {
     ]);
 }
 
+function hasHungryFoodIntent(preferenceText = '') {
+  const normalized = normalizeSearchText(preferenceText);
+  return includesAny(normalized, ['doi', 'lot da', 'hungry']);
+}
+
 function isRecommendationIntent(message = '') {
   const normalized = normalizeSearchText(message);
   if (isRouteIntent(message)) return false;
@@ -422,16 +427,21 @@ function distanceKm(first, second) {
 }
 
 function inferRecommendationPreferences(preferenceText = '') {
-  const wantsFood = isFoodIntent(preferenceText);
+  const normalized = normalizeSearchText(preferenceText);
+  const wantsFood = isFoodIntent(normalized);
+  const wantsCoolComfort = includesAny(normalized, ['mat', 'thoang', 'bong', 'may lanh', 'tru nang', 'tranh nang', 'trong nha', 'indoor', 'shade', 'cool']);
 
   return {
-    cafe: includesAny(preferenceText, ['ca phe', 'cafe', 'coffee']),
+    cafe: includesAny(normalized, ['ca phe', 'cafe', 'coffee']),
     food: wantsFood,
-    green: includesAny(preferenceText, ['xanh', 'cay', 'bong', 'mat', 'cong vien', 'di bo', 'di dao', 'shade', 'green']),
-    quiet: includesAny(preferenceText, ['yen', 'lang', 'it on', 'nhe', 'chill']),
-    indoor: includesAny(preferenceText, ['trong nha', 'may lanh', 'tru nang', 'indoor', 'lam viec']),
-    river: includesAny(preferenceText, ['ven song', 'ven ho', 'song', 'ho ', 'gio']),
-    near: includesAny(preferenceText, ['gan toi', 'quanh day', 'gan day', 'gan nha', 'khong xa']),
+    hungry: hasHungryFoodIntent(normalized),
+    restaurant: includesAny(normalized, ['nha hang', 'restaurant']),
+    cool: wantsCoolComfort,
+    green: includesAny(normalized, ['xanh', 'cay', 'bong', 'mat', 'cong vien', 'di bo', 'di dao', 'shade', 'green']),
+    quiet: includesAny(normalized, ['yen', 'lang', 'it on', 'nhe', 'chill']),
+    indoor: includesAny(normalized, ['trong nha', 'may lanh', 'tru nang', 'indoor', 'lam viec']),
+    river: includesAny(normalized, ['ven song', 'ven ho', 'song', 'ho ', 'gio']),
+    near: includesAny(normalized, ['gan toi', 'gan t', 'gan minh', 'gan tui', 'quanh day', 'gan day', 'gan nha', 'khong xa']),
   };
 }
 
@@ -507,29 +517,40 @@ function scoreRecommendationPlace(place, preferences, preferenceText, userLocati
 function buildRecommendationReason(place, preferences, userLocation) {
   const placeText = normalizeSearchText([place.type, ...(place.tags || []), place.description_vi].filter(Boolean).join(' '));
   const reasons = [];
+  const wantsFoodComfort = preferences.food && (preferences.green || preferences.indoor || preferences.cool);
   if (preferences.food && place.type === 'restaurant') reasons.push('có đồ ăn tiện ghé');
   if (preferences.food && place.type === 'mall') reasons.push('có nhiều lựa chọn ăn uống trong nhà');
-  if (preferences.food && place.type === 'cafe') reasons.push('có thể lót dạ nhẹ và ngồi mát');
+  if (preferences.food && place.type === 'cafe') reasons.push(wantsFoodComfort ? 'có thể lót dạ nhẹ, ngồi mát hơn' : 'có thể lót dạ nhẹ');
   if (preferences.green && includesAny(placeText, ['xanh', 'cay', 'mat', 'bong', 'cong vien', 'di bo', 'di dao'])) reasons.push('hợp gu xanh/mát');
-  if (preferences.food && includesAny(placeText, ['may lanh', 'trong nha', 'tranh nang', 'san vuon', 'thoang'])) reasons.push('ngồi ăn đỡ nóng hơn');
+  if (wantsFoodComfort && includesAny(placeText, ['may lanh', 'trong nha', 'tranh nang', 'san vuon', 'thoang'])) reasons.push('ngồi ăn đỡ nóng hơn');
   if (preferences.quiet && includesAny(placeText, ['yen', 'thoang', 'san vuon', 'it'])) reasons.push('đỡ ồn và thoáng hơn');
   if (preferences.cafe && place.type === 'cafe') reasons.push('đúng mood cà phê');
   if (preferences.indoor && includesAny(placeText, ['trong nha', 'may lanh'])) reasons.push('trú nắng ổn');
   if (preferences.river && includesAny(placeText, ['ven song', 'ven ho', 'kenh', 'gio'])) reasons.push('có khoảng thoáng/gió');
 
   const km = distanceKm(userLocation, place);
-  if (Number.isFinite(km) && km < 3) reasons.push('khá gần vị trí hiện tại');
+  if (Number.isFinite(km) && km < 3) reasons.push('khá gần khu bạn');
   if (!reasons.length && place.description_vi) reasons.push(place.description_vi.split(/[,.]/)[0].toLowerCase());
 
   return reasons.slice(0, 2).join(', ');
 }
 
 function recommendationIntro(preferences) {
-  if (preferences.food && (preferences.green || preferences.indoor)) {
-    return 'Nghe bạn đang đói và muốn chỗ ăn ngồi mát/dễ chịu, mình chọn vài điểm quanh vị trí hiện tại ở khu trung tâm:';
+  const wantsFoodComfort = preferences.food && (preferences.green || preferences.indoor || preferences.cool);
+  if (preferences.food && preferences.hungry && wantsFoodComfort) {
+    return 'Có vài chỗ ăn hợp lúc bạn đói và muốn mát hơn:';
+  }
+  if (preferences.food && wantsFoodComfort) {
+    return 'Có vài chỗ ăn hợp tiêu chí mát/thoải mái quanh khu bạn:';
+  }
+  if (preferences.restaurant) {
+    return 'Có, mình thấy vài nhà hàng gần khu bạn đang ở:';
+  }
+  if (preferences.food && preferences.hungry) {
+    return 'Có vài chỗ ăn gần khu bạn, ghé nhanh được:';
   }
   if (preferences.food) {
-    return 'Nghe bạn đang đói, mình chọn vài chỗ ăn quanh vị trí hiện tại ở khu trung tâm:';
+    return 'Mình thấy vài chỗ ăn gần khu bạn đang ở:';
   }
   if (preferences.cafe && (preferences.green || preferences.quiet)) {
     return 'Mình hiểu là bạn muốn một chỗ cà phê dễ chịu, hơi xanh/yên quanh khu trung tâm:';
@@ -581,7 +602,7 @@ function formatRecommendationReply(recommendations = [], userMessage = '', histo
     return `${index + 1}. **${place.name}** (${place.district || 'TP.HCM'}) — ${reason || 'hợp ngữ cảnh bạn vừa nói'}.`;
   });
 
-  return `${recommendationIntro(preferences)}\n${lines.join('\n')}\nNếu thấy hợp, nhắn "đi gợi ý 1" hoặc "chốt gợi ý 2"; lúc đó mình mới vẽ tuyến nhé.`;
+  return `${recommendationIntro(preferences)}\n${lines.join('\n')}\nBạn ưng chỗ nào thì nhắn "đi gợi ý 1" hoặc "chốt gợi ý 2", mình mới vẽ tuyến nhé.`;
 }
 
 async function tryLocalRecommendationConfirmation(userMessage = '', history = [], callbacks = {}, context = {}) {

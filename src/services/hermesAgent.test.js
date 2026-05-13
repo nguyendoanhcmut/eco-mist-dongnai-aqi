@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AGENT_TOOLS, executeToolCall, sendHermesMessage } from './hermesAgent.js';
+import { normalizeRouteText } from './routeContract.js';
 
 const DESTINATION_A = {
   id: 'le-van-tam-park',
@@ -15,6 +16,13 @@ const DESTINATION_B = {
   lat: 10.7757,
   lng: 106.6925,
 };
+
+const RESTAURANT_RECOMMENDATION_PLACES = [
+  { id: 'pham-ngoc-thach-greenway', name: 'Đường Phạm Ngọc Thạch', type: 'greenway', district: 'Quận 3', lat: 10.7825, lng: 106.6942, tags: ['cây xanh', 'đi bộ', 'nhà thờ'], description_vi: 'Đường rợp bóng cây nối trung tâm với hồ Con Rùa.' },
+  { id: 'quan-bui-original', name: 'Quán Bụi Original', type: 'restaurant', district: 'Quận 3', lat: 10.7839, lng: 106.6907, tags: ['cơm Việt', 'đi nhóm', 'máy lạnh'], description_vi: 'Món Việt dễ chọn trong khu trung tâm.' },
+  { id: 'propaganda-saigon', name: 'Propaganda Vietnamese Bistro', type: 'restaurant', district: 'Quận 1', lat: 10.7831, lng: 106.6994, tags: ['món Việt', 'trong nhà', 'trung tâm'], description_vi: 'Quán món Việt gần Nhà thờ Đức Bà.' },
+  { id: 'cuc-gach-quan', name: 'Cục Gạch Quán', type: 'restaurant', district: 'Bình Thạnh', lat: 10.7917, lng: 106.7042, tags: ['món Việt', 'sân vườn', 'yên'], description_vi: 'Không gian nhà xưa, hợp bữa tối nhẹ.' },
+];
 
 function routeFor(destination) {
   return {
@@ -378,13 +386,7 @@ test('hungry cool-place recommendation prefers comfortable food and hides raw co
     throw new Error('CLIProxy should not be needed for deterministic food recommendation');
   };
 
-  const places = [
-    { id: 'pham-ngoc-thach-greenway', name: 'Đường Phạm Ngọc Thạch', type: 'greenway', district: 'Quận 3', lat: 10.7825, lng: 106.6942, tags: ['cây xanh', 'đi bộ', 'nhà thờ'], description_vi: 'Đường rợp bóng cây nối trung tâm với hồ Con Rùa, phù hợp tuyến ngắn mát hơn.' },
-    { ...DESTINATION_B, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'đi bộ', 'trung tâm'], description_vi: 'Mảng xanh lớn ở Quận 1, nên đi sáng sớm hoặc chiều để mát và đỡ bụi.' },
-    { id: 'quan-bui-original', name: 'Quán Bụi Original', type: 'restaurant', district: 'Quận 3', lat: 10.7839, lng: 106.6907, tags: ['cơm Việt', 'đi nhóm', 'máy lạnh'], description_vi: 'Món Việt dễ chọn trong khu nhiều cây, phù hợp ghé ăn rồi đi tiếp qua các tuyến rợp bóng.' },
-    { id: 'propaganda-saigon', name: 'Propaganda Vietnamese Bistro', type: 'restaurant', district: 'Quận 1', lat: 10.7831, lng: 106.6994, tags: ['món Việt', 'trong nhà', 'trung tâm'], description_vi: 'Quán món Việt gần Nhà thờ Đức Bà, hợp ăn trưa tránh nắng và đi bộ ngắn từ lõi trung tâm.' },
-    { id: 'cuc-gach-quan', name: 'Cục Gạch Quán', type: 'restaurant', district: 'Bình Thạnh', lat: 10.7917, lng: 106.7042, tags: ['món Việt', 'sân vườn', 'yên'], description_vi: 'Không gian nhà xưa có cây xanh, hợp bữa tối nhẹ khi muốn tránh các trục xe lớn.' },
-  ];
+  const places = RESTAURANT_RECOMMENDATION_PLACES;
 
   try {
     const reply = await sendHermesMessage(
@@ -410,10 +412,109 @@ test('hungry cool-place recommendation prefers comfortable food and hides raw co
     assert.equal(navigateCallbackCount, 0);
     assert.doesNotMatch(reply, /\b10\.\d+\s*,\s*106\.\d+\b/);
     assert.doesNotMatch(reply, /Tính từ vị trí cố định|vị trí cố định/i);
+    assert.doesNotMatch(reply, /Nghe bạn đang đói và muốn chỗ ăn ngồi mát\/dễ chịu/i);
     assert.doesNotMatch(reply, /Đường Phạm Ngọc Thạch/);
     assert.match(reply, /Quán Bụi Original|Propaganda Vietnamese Bistro|Cục Gạch Quán/);
     assert.match(reply, /đói|ăn|đồ ăn|món|máy lạnh|trong nhà|mát|tránh nắng|sân vườn/i);
     assert.match(reply, /mới vẽ tuyến/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('plain nearby restaurant query avoids hungry cool canned wording and waits for confirmation', async () => {
+  const originalFetch = globalThis.fetch;
+  let routeCallbackCount = 0;
+  let navigateCallbackCount = 0;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic restaurant recommendation');
+  };
+
+  try {
+    const reply = await sendHermesMessage(
+      'ở gần t có nhà hàng nào ko',
+      [],
+      {
+        places: RESTAURANT_RECOMMENDATION_PLACES,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {
+        async get_route() {
+          routeCallbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+        async navigate_map() {
+          navigateCallbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+      },
+    );
+
+    const normalizedReply = normalizeRouteText(reply);
+    assert.equal(routeCallbackCount, 0);
+    assert.equal(navigateCallbackCount, 0);
+    assert.match(reply, /nhà hàng/i);
+    assert.match(reply, /Quán Bụi Original|Propaganda Vietnamese Bistro|Cục Gạch Quán/);
+    assert.doesNotMatch(reply, /Đường Phạm Ngọc Thạch/);
+    assert.doesNotMatch(reply, /\b10\.\d+\s*,\s*106\.\d+\b/);
+    assert.doesNotMatch(normalizedReply, /nghe ban dang doi|ngoi mat\/de chiu|ngoi mat|de chiu|(?:^|\s)doi(?:\s|$)|(?:^|\s)xanh(?:\s|$)|(?:^|\s)mat(?:\s|$)/);
+    assert.match(reply, /mới vẽ tuyến/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('confirmation of nearby restaurant recommendation routes selected restaurant', async () => {
+  const originalFetch = globalThis.fetch;
+  let callbackArgs = null;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic restaurant confirmation');
+  };
+
+  try {
+    const recommendation = await sendHermesMessage(
+      'ở gần t có nhà hàng nào ko',
+      [],
+      {
+        places: RESTAURANT_RECOMMENDATION_PLACES,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {},
+    );
+    const selectedName = recommendation.match(/1\.\s+\*\*([^*]+)\*\*/)?.[1];
+    const selectedPlace = RESTAURANT_RECOMMENDATION_PLACES.find((place) => place.name === selectedName);
+    assert.ok(selectedPlace);
+    assert.equal(selectedPlace.type, 'restaurant');
+
+    const reply = await sendHermesMessage(
+      'đi gợi ý 1',
+      [
+        { role: 'user', content: 'ở gần t có nhà hàng nào ko' },
+        { role: 'assistant', content: recommendation },
+      ],
+      {
+        places: RESTAURANT_RECOMMENDATION_PLACES,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {
+        async get_route(args) {
+          callbackArgs = args;
+          assert.equal(args.placeName, selectedPlace.name);
+          assert.equal(args.fromLat, 10.7769);
+          assert.equal(args.fromLng, 106.7009);
+          assert.equal(args.toLat, selectedPlace.lat);
+          assert.equal(args.toLng, selectedPlace.lng);
+          assert.equal(args.preference, 'coolest');
+          return { routes: [routeFor(selectedPlace)], selectedPlace, preference: args.preference };
+        },
+      },
+    );
+
+    assert.ok(callbackArgs);
+    assert.match(reply, new RegExp(selectedPlace.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(reply, /Bản đồ đã cập nhật tuyến này/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -457,7 +558,7 @@ test('recommendation reply sanitizes coordinate-bearing userLocation labels', as
     assert.doesNotMatch(reply, /\b10\.7769\s*,\s*106\.7009\b/);
     assert.doesNotMatch(reply, /\(10\.7769,106\.7009\)/);
     assert.doesNotMatch(reply, /Tính từ vị trí cố định|vị trí cố định/i);
-    assert.match(reply, /quanh vị trí hiện tại|khu trung tâm/i);
+    assert.match(reply, /quanh vị trí hiện tại|khu trung tâm|khu bạn/i);
     assert.match(reply, /ăn|mát|trong nhà|tránh nắng|máy lạnh/i);
   } finally {
     globalThis.fetch = originalFetch;
