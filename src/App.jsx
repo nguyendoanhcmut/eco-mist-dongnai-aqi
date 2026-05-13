@@ -10,7 +10,7 @@ import { createLatestRouteRunner } from './services/latestRouteRunner.js'
 import { getAlternativeRoutes } from './services/routeService.js'
 import { getWeather } from './services/weatherService.js'
 import { HCM_PLACES } from './data/hcmPlaces.js'
-import { DEFAULT_DEMO_DESTINATION, DEFAULT_DEMO_ORIGIN, HCM_CENTER, USER_LOCATION } from './config.js'
+import { DEFAULT_DEMO_ORIGIN, HCM_CENTER, USER_LOCATION } from './config.js'
 import {
   forceEstimatedCoolRouteToolArgs,
   isCategoryOnlyRouteTarget,
@@ -19,7 +19,7 @@ import {
 import { resolveCuratedAlias, resolveCuratedRouteAliases } from './services/curatedPlaceResolver.js'
 import { createPlacePopupSelection, createSearchPlace } from './services/placePopupFlow.js'
 import { startGpsWatch, stopGpsWatch } from './services/gpsLocation.js'
-import { canPlanJourney } from './services/manualJourneyState.js'
+import { canPlanJourney, clearPersistedJourneyStorage } from './services/manualJourneyState.js'
 import {
   createGpsPlace,
   createAgentRouteEndpointPlace,
@@ -155,15 +155,8 @@ function App() {
     role: 'origin',
     important: true,
   }), [])
-  const defaultDestinationPlace = useMemo(() => createRegistryPlace(findPlaceById(DEFAULT_DEMO_DESTINATION.id) || DEFAULT_DEMO_DESTINATION, {
-    ...DEFAULT_DEMO_DESTINATION,
-    name: DEFAULT_DEMO_DESTINATION.label,
-    source: 'default',
-    role: 'destination',
-    important: true,
-  }), [])
   const [manualOrigin, setManualOrigin] = useState(null)
-  const [manualDestination, setManualDestination] = useState(defaultDestinationPlace)
+  const [manualDestination, setManualDestination] = useState(null)
   const [gpsPlace, setGpsPlace] = useState(null)
   const [gpsEnabled, setGpsEnabled] = useState(false)
   const [gpsStatus, setGpsStatus] = useState('idle')
@@ -214,6 +207,10 @@ function App() {
       setIsFetching(false)
     }
   }, [liveStations])
+
+  useEffect(() => {
+    clearPersistedJourneyStorage(window.localStorage)
+  }, [])
 
   useEffect(() => {
     const startupId = window.setTimeout(loadLiveAqi, 0)
@@ -283,6 +280,7 @@ function App() {
     setRoutes([])
     setRouteCandidates([])
     resetRouteRefs()
+    clearPersistedJourneyStorage(window.localStorage)
   }, [resetRouteRefs])
 
   const addPin = useCallback((pin) => {

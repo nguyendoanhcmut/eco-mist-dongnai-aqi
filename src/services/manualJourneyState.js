@@ -5,6 +5,30 @@ function samePlace(first, second) {
     && Math.abs(Number(first.lng) - Number(second.lng)) < 0.00001;
 }
 
+export const JOURNEY_STORAGE_KEYS = Object.freeze([
+  'mapmat_current_journey',
+  'mapmat_current_route',
+  'mapmat_route_candidates',
+  'mapmat_manual_origin',
+  'mapmat_manual_destination',
+  'mapmat_selected_place',
+  'mapmat_active_endpoints',
+]);
+
+export function clearPersistedJourneyStorage(storage) {
+  if (!storage || typeof storage.removeItem !== 'function') return [];
+  const removedKeys = [];
+  JOURNEY_STORAGE_KEYS.forEach((key) => {
+    try {
+      storage.removeItem(key);
+      removedKeys.push(key);
+    } catch {
+      // Storage access can fail in restricted browser modes; in-memory reset still succeeds.
+    }
+  });
+  return removedKeys;
+}
+
 export function clearJourneyRouteState(state = {}) {
   return {
     ...state,

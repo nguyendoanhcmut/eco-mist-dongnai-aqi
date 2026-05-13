@@ -153,16 +153,32 @@ test('popup and search endpoint selection clear stale route state without auto-r
 test('route UI is a single estimated-cool card without fastest chooser copy', () => {
   const appSource = read('App.jsx');
   const appCss = read('App.css');
+  const configSource = read('config.js');
   const routePanel = appSource.match(/route-candidates-panel[\s\S]*?<AgentChat/)?.[0] || '';
 
-  assert.match(appSource, /DEFAULT_DEMO_DESTINATION/);
-  assert.match(appSource, /defaultDestinationPlace/);
+  assert.match(configSource, /DEFAULT_DEMO_DESTINATION/);
   assert.match(appSource, /candidateMode === 'cool' \? nextRoutes\.slice\(0, 1\)/);
   assert.doesNotMatch(routePanel, /Chọn tuyến đường|Tuyến nhanh nhất|Gợi ý tuyến nhanh|fastest/i);
   assert.match(routePanel, /Tuyến mát ước tính/);
   assert.match(cssBlock(appCss, '.route-candidates-panel'), /width:\s*min\(360px/);
   assert.match(cssBlock(appCss, '.route-candidate-card'), /display:\s*flex/);
   assert.doesNotMatch(cssBlock(appCss, '.route-candidates-list'), /repeat\(2/);
+});
+
+test('fresh app load keeps demo endpoints curated but inactive', () => {
+  const appSource = read('App.jsx');
+  const configSource = read('config.js');
+  const placesSource = read('data/hcmPlaces.js');
+  const initialManualDestination = appSource.match(/const \[manualDestination, setManualDestination\] = useState\(([^)]*)\)/)?.[1] || '';
+  const initialManualOrigin = appSource.match(/const \[manualOrigin, setManualOrigin\] = useState\(([^)]*)\)/)?.[1] || '';
+
+  assert.equal(initialManualOrigin, 'null');
+  assert.equal(initialManualDestination, 'null');
+  assert.doesNotMatch(appSource, /defaultDestinationPlace/);
+  assert.match(configSource, /DEFAULT_DEMO_DESTINATION/);
+  assert.match(placesSource, /dh-bach-khoa-ly-thuong-kiet/);
+  assert.match(placesSource, /ga-metro-thao-dien/);
+  assert.match(appSource, /createPlaceRegistry\(HCM_PLACES\)/);
 });
 
 test('manual journey controls expose explicit go, reset, delete, and cancel without automatic endpoint routing', () => {
