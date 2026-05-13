@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startGpsWatch } from './gpsLocation.js';
+import { startGpsWatch, stopGpsWatch } from './gpsLocation.js';
 
 test('GPS watchPosition is not invoked until the explicit current-location action starts it', () => {
   let watchCalls = 0;
@@ -48,4 +48,22 @@ test('GPS denial or unavailable geolocation reports an error without throwing, l
   assert.equal(unavailable.ok, false);
   assert.equal(errors.length, 2);
   assert.match(errors[1].message, /không khả dụng|unavailable/i);
+});
+
+test('manual origin override can stop and clear an active GPS watch ref', () => {
+  const cleared = [];
+  const watcherRef = {
+    current: {
+      watchId: 99,
+      stop() {
+        cleared.push(99);
+      },
+    },
+  };
+
+  const result = stopGpsWatch(watcherRef);
+
+  assert.equal(result, null);
+  assert.deepEqual(cleared, [99]);
+  assert.equal(watcherRef.current, null);
 });

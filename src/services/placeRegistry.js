@@ -92,6 +92,26 @@ export function createManualPlace({ lat, lng, role = 'destination', id, name } =
   });
 }
 
+export function createAgentRouteEndpointPlace({ lat, lng, role = 'destination', id, name, source = PLACE_SOURCES.agent } = {}) {
+  const normalizedRole = role === 'origin' ? 'origin' : 'destination';
+  const prefix = source === PLACE_SOURCES.search || source === PLACE_SOURCES.osm ? source : PLACE_SOURCES.agent;
+  const normalizedLat = Number(lat);
+  const normalizedLng = Number(lng);
+  return createRegistryPlace({
+    id: id || `${prefix}-${normalizedRole}-${normalizedLat.toFixed(5)}-${normalizedLng.toFixed(5)}`,
+    name: name || (normalizedRole === 'origin' ? 'Điểm xuất phát từ Agent' : 'Điểm đến từ Agent'),
+    type: normalizedRole === 'origin' ? 'agent-origin' : 'agent-destination',
+    source,
+    role: normalizedRole,
+    lat,
+    lng,
+    tags: ['agent', 'tọa độ đã dùng', normalizedRole],
+    description_vi: normalizedRole === 'origin'
+      ? 'Điểm xuất phát có tọa độ rõ ràng do Agent hoặc công cụ tuyến dùng.'
+      : 'Điểm đến có tọa độ rõ ràng do Agent hoặc công cụ tuyến dùng.',
+  });
+}
+
 function isSamePlace(first, second) {
   if (!first || !second) return false;
   if (first.id && second.id && String(first.id) === String(second.id)) return true;

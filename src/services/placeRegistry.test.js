@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  createAgentRouteEndpointPlace,
   createGpsPlace,
   createManualPlace,
   createPlaceRegistry,
@@ -42,6 +43,60 @@ test('shared place registry stores curated, GPS, manual, search, and Agent-resol
     assert.ok(Number.isFinite(stored.lat));
     assert.ok(Number.isFinite(stored.lng));
   }
+});
+
+test('coordinate-only Agent route endpoints become auditable registry entries and markers', () => {
+  const registry = createPlaceRegistry(HCM_PLACES);
+  const agentOrigin = createAgentRouteEndpointPlace({
+    lat: 10.81234,
+    lng: 106.71234,
+    role: 'origin',
+  });
+  const agentDestination = createAgentRouteEndpointPlace({
+    lat: 10.76543,
+    lng: 106.65432,
+    role: 'destination',
+    name: 'Agent coordinate destination',
+  });
+
+  const nextRegistry = [agentOrigin, agentDestination]
+    .reduce((current, place) => upsertRegistryPlace(current, place), registry);
+  const markers = getRenderablePlaces(nextRegistry, {
+    activeOrigin: agentOrigin,
+    activeDestination: agentDestination,
+  });
+
+  assert.equal(agentOrigin.source, 'agent');
+  assert.equal(agentOrigin.role, 'origin');
+  assert.equal(agentDestination.source, 'agent');
+  assert.equal(agentDestination.role, 'destination');
+  assert.ok(markers.some((place) => place.id === agentOrigin.id));
+  assert.ok(markers.some((place) => place.id === agentDestination.id));
+});
+
+test('Agent search candidates stay out of renderable registry until selected or used', () => {
+  const registry = createPlaceRegistry(HCM_PLACES);
+  const unresolvedCandidates = Array.from({ length: 8 }, (_, index) => ({
+    id: `candidate-${index}`,
+    name: `Unresolved candidate ${index}`,
+    type: 'restaurant',
+    source: 'search',
+    lat: 10.76 + index * 0.001,
+    lng: 106.68 + index * 0.001,
+  }));
+  const markersBeforeUse = getRenderablePlaces(registry);
+
+  const usedCandidate = createAgentRouteEndpointPlace({
+    ...unresolvedCandidates[3],
+    source: 'agent',
+    role: 'destination',
+  });
+  const registryAfterUse = upsertRegistryPlace(registry, usedCandidate);
+  const markersAfterUse = getRenderablePlaces(registryAfterUse, { activeDestination: usedCandidate });
+
+  assert.equal(markersBeforeUse.some((place) => place.name.startsWith('Unresolved candidate')), false);
+  assert.equal(markersAfterUse.filter((place) => place.name.startsWith('Unresolved candidate')).length, 1);
+  assert.equal(markersAfterUse.some((place) => place.id === usedCandidate.id), true);
 });
 
 test('renderable markers are limited to important curated and active/resolved places, not every OSM result', () => {

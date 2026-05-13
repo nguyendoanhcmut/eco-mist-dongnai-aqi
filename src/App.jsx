@@ -5,7 +5,7 @@ import AgentChat from './components/AgentChat'
 import SearchBar from './components/SearchBar'
 import { fetchAqi } from './api/fetchAqi'
 import { stations } from './data/stations'
-import { normalizePlaceCategory, searchPlaces } from './services/placesService.js'
+import { normalizePlaceCategory, searchByKeyword, searchPlaces } from './services/placesService.js'
 import { createLatestRouteRunner } from './services/latestRouteRunner.js'
 import { getAlternativeRoutes } from './services/routeService.js'
 import { getWeather } from './services/weatherService.js'
@@ -14,10 +14,11 @@ import { DEFAULT_DEMO_DESTINATION, DEFAULT_DEMO_ORIGIN, HCM_CENTER, USER_LOCATIO
 import { normalizeRoutePreference, normalizeRouteToolArgs } from './services/routeContract.js'
 import { resolveCuratedAlias, resolveCuratedRouteAliases } from './services/curatedPlaceResolver.js'
 import { createPlacePopupSelection, createSearchPlace } from './services/placePopupFlow.js'
-import { startGpsWatch } from './services/gpsLocation.js'
+import { startGpsWatch, stopGpsWatch } from './services/gpsLocation.js'
 import { canPlanJourney } from './services/manualJourneyState.js'
 import {
   createGpsPlace,
+  createAgentRouteEndpointPlace,
   createManualPlace,
   createPlaceRegistry,
   createRegistryPlace,
@@ -313,8 +314,11 @@ function App() {
     setFlyToLocation({ lat: manualPlace.lat, lng: manualPlace.lng, zoom: 14, id: manualPlace.id })
     if (manualPlace.role === 'origin') {
       if (manualOrigin?.source === 'manual') forgetRegistryPlace(manualOrigin)
+      stopGpsWatch(gpsWatcherRef)
+      if (gpsPlace?.source === 'gps') forgetRegistryPlace(gpsPlace)
       setManualOrigin(manualPlace)
       setGpsEnabled(false)
+      setGpsPlace(null)
       setGpsStatus('manual')
     } else {
       if (manualDestination?.source === 'manual') forgetRegistryPlace(manualDestination)
@@ -329,7 +333,7 @@ function App() {
       routeCount: 0,
     })
     return manualPlace
-  }, [clearRouteState, endpointMode, forgetRegistryPlace, manualDestination, manualOrigin, recordValidationEvent, rememberRegistryPlace])
+  }, [clearRouteState, endpointMode, forgetRegistryPlace, gpsPlace, manualDestination, manualOrigin, recordValidationEvent, rememberRegistryPlace])
 
   const removeManualEndpoint = useCallback((role = 'destination') => {
     const normalizedRole = role === 'origin' ? 'origin' : 'destination'
@@ -371,8 +375,7 @@ function App() {
   const enableGpsOrigin = useCallback(() => {
     // Không gọi GPS nếu bạn chưa bật: watchPosition starts only from this explicit action.
     if (gpsEnabled && gpsWatcherRef.current) {
-      gpsWatcherRef.current.stop?.()
-      gpsWatcherRef.current = null
+      stopGpsWatch(gpsWatcherRef)
       setGpsEnabled(false)
       setGpsStatus('idle')
       return
@@ -564,8 +567,18 @@ function App() {
       ],
     })
 
-    if (match) {
-      const registryMatch = rememberRegistryPlace({ ...match, source: match.source || 'agent', role: 'destination' }) || match
+    const coordinateTarget = !match && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))
+      ? createAgentRouteEndpointPlace({
+        lat,
+        lng,
+        role: 'destination',
+        name: placeName || 'Điểm đến từ tọa độ Agent',
+      })
+      : null
+    const target = match || coordinateTarget
+
+    if (target) {
+      const registryMatch = rememberRegistryPlace({ ...target, source: target.source || 'agent', role: 'destination' }) || target
       setSelectedPlace(registryMatch)
       setFlyToLocation({ lat: registryMatch.lat, lng: registryMatch.lng, zoom: 15, id: registryMatch.id })
       const nextRoutes = await drawRoutes(registryMatch, preference || 'coolest')
@@ -577,11 +590,14 @@ function App() {
 
   const toolCallbacks = useMemo(() => ({
     async search_places(args = {}) {
-      const category = args.category || 'restaurant'
+      const keyword = String(args.keyword || '').trim()
+      const category = args.category || null
       const originLat = args.lat ?? activeOrigin?.lat ?? userLocation.lat
       const originLng = args.lng ?? activeOrigin?.lng ?? userLocation.lng
-      const result = await searchPlaces(category, originLat, originLng, args.radius || 2600)
-      const categoryPlaces = mergeCategoryFallbackPlaces(category, result.places)
+      const result = keyword
+        ? { places: await searchByKeyword(keyword, originLat, originLng, args.radius || 2600), source: 'keyword', error: null }
+        : await searchPlaces(category || 'restaurant', originLat, originLng, args.radius || 2600)
+      const categoryPlaces = keyword ? result.places : mergeCategoryFallbackPlaces(category || 'restaurant', result.places)
       const normalizedSearchPlaces = categoryPlaces
         .map((place) => createRegistryPlace({ ...place, source: place.source || 'search', role: 'destination' }))
         .filter(Boolean)
@@ -589,12 +605,11 @@ function App() {
         ...agentResolvedPlacesRef.current,
         ...normalizedSearchPlaces,
       ]).slice(-30)
-      setPlaceRegistry((currentRegistry) => normalizedSearchPlaces
-        .reduce((registry, place) => upsertRegistryPlace(registry, place), currentRegistry))
       recordValidationEvent({
         type: 'tool_result',
         toolName: 'search_places',
         category,
+        keyword,
         origin: { lat: originLat, lng: originLng, source: activeOrigin?.source || userLocation.source || 'default' },
         selectedPlace: null,
         routeCount: 0,
@@ -615,7 +630,7 @@ function App() {
       const routeAliases = resolveCuratedRouteAliases(routeAliasText)
       const hasExplicitDestination = Boolean(routeArgs.placeName)
         || (Number.isFinite(Number(routeArgs.toLat)) && Number.isFinite(Number(routeArgs.toLng)))
-      const target = findRouteablePlace({
+      const foundTarget = findRouteablePlace({
         placeName: routeArgs.toPlaceName || routeArgs.destinationName || routeArgs.placeName,
         lat: routeArgs.toLat,
         lng: routeArgs.toLng,
@@ -627,16 +642,33 @@ function App() {
           ...places,
         ],
       }) || (hasExplicitDestination ? null : selectedPlace)
+      const target = foundTarget || (Number.isFinite(Number(routeArgs.toLat)) && Number.isFinite(Number(routeArgs.toLng))
+        ? createAgentRouteEndpointPlace({
+          lat: routeArgs.toLat,
+          lng: routeArgs.toLng,
+          role: 'destination',
+          name: routeArgs.toPlaceName || routeArgs.destinationName || routeArgs.placeName || 'Điểm đến từ tọa độ Agent',
+        })
+        : null)
       const toLat = target?.lat
       const toLng = target?.lng
       if (!Number.isFinite(Number(toLat)) || !Number.isFinite(Number(toLng))) return { ok: false, error: 'Chưa có điểm đến để tính đường.' }
       const preference = args.preference || args.priority || args.mode ? routeArgs.preference : 'coolest'
       const origin = routeAliases.origin
         || resolveCuratedAlias(args.fromPlaceName || args.originName || '', { role: 'origin' })
+        || (Number.isFinite(Number(routeArgs.fromLat)) && Number.isFinite(Number(routeArgs.fromLng))
+          ? createAgentRouteEndpointPlace({
+            lat: routeArgs.fromLat,
+            lng: routeArgs.fromLng,
+            role: 'origin',
+            name: routeArgs.fromPlaceName || routeArgs.originName || 'Điểm xuất phát từ tọa độ Agent',
+          })
+          : null)
         || activeOrigin
         || userLocation
       const originLat = origin.lat
       const originLng = origin.lng
+      const registryOrigin = rememberRegistryPlace({ ...origin, role: 'origin' }) || origin
       const result = await runRouteCalculation({
         toLat,
         toLng,
@@ -655,7 +687,7 @@ function App() {
         type: 'tool_result',
         toolName: 'get_route',
         preference,
-        origin: { lat: originLat, lng: originLng, source: origin.source || 'default' },
+        origin: { lat: originLat, lng: originLng, source: registryOrigin.source || origin.source || 'default' },
         destination: { lat: toLat, lng: toLng },
         selectedPlace: target || null,
         routeCount: singleRoute.length,

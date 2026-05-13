@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildOverpassQuery,
   normalizePlaceCategory,
+  searchByKeyword,
   searchPlaces,
 } from './placesService.js';
 import {
@@ -43,6 +44,40 @@ test('OSM category resolver uses specific tags for transit, education, parks, fo
   assert.match(restaurantQuery, /amenity"="restaurant/);
   assert.match(unknownQuery, /node\["name"\]/);
   assert.equal(hasRestaurantFilter(unknownQuery), false);
+});
+
+test('plural and free-form category aliases map to specific OSM filters', () => {
+  const parksQuery = buildOverpassQuery('nearby parks', 10.7757, 106.6925, 1200);
+  const restaurantsQuery = buildOverpassQuery('quiet restaurants', 10.775, 106.7, 1200);
+  const schoolsQuery = buildOverpassQuery('schools around here', 10.7724, 106.6578, 1200);
+  const universitiesQuery = buildOverpassQuery('universities near me', 10.7724, 106.6578, 1200);
+
+  assert.equal(normalizePlaceCategory('parks'), 'park');
+  assert.equal(normalizePlaceCategory('restaurants'), 'restaurant');
+  assert.equal(normalizePlaceCategory('schools'), 'university');
+  assert.equal(normalizePlaceCategory('universities'), 'university');
+  assert.match(parksQuery, /leisure"="park/);
+  assert.match(restaurantsQuery, /amenity"="restaurant/);
+  assert.match(schoolsQuery, /amenity"="school/);
+  assert.match(universitiesQuery, /amenity"="university/);
+  assert.equal(hasRestaurantFilter(parksQuery), false);
+  assert.equal(hasRestaurantFilter(schoolsQuery), false);
+  assert.equal(hasRestaurantFilter(universitiesQuery), false);
+});
+
+test('keyword place lookup searches by name instead of degrading to restaurant defaults', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error('blocked for deterministic keyword fallback');
+  };
+
+  try {
+    const results = await searchByKeyword('Bach Khoa', 10.8012, 106.7406, 2600);
+    assert.ok(results.some((place) => place.id === 'dh-bach-khoa-ly-thuong-kiet'));
+    assert.equal(results.some((place) => place.type === 'restaurant'), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('category fallback search keeps curated metro, HCMUT, park, and food entries category-appropriate', async () => {

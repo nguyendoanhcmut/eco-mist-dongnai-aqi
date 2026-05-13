@@ -37,3 +37,12 @@ export function startGpsWatch({
     return { ok: false, error, watchId: null, stop() {} };
   }
 }
+
+export function stopGpsWatch(watcherRefOrWatcher) {
+  const watcher = watcherRefOrWatcher?.current ?? watcherRefOrWatcher;
+  if (watcher && typeof watcher.stop === 'function') watcher.stop();
+  if (watcherRefOrWatcher && Object.prototype.hasOwnProperty.call(watcherRefOrWatcher, 'current')) {
+    watcherRefOrWatcher.current = null;
+  }
+  return null;
+}

@@ -5,22 +5,37 @@ const HCM_CENTER = [106.7009, 10.7769];
 const osmTypeByCategory = Object.fromEntries(PLACE_CATEGORIES.map((item) => [item.id, item.osm]));
 const CATEGORY_ALIASES = {
   metro: 'transit',
+  metros: 'transit',
   subway: 'transit',
+  subways: 'transit',
   station: 'transit',
+  stations: 'transit',
   transit_station: 'transit',
+  transit_stations: 'transit',
   transit: 'transit',
+  transports: 'transit',
   university: 'university',
+  universities: 'university',
   college: 'university',
+  colleges: 'university',
   school: 'university',
+  schools: 'university',
   education: 'university',
   park: 'park',
+  parks: 'park',
   green: 'park',
   green_space: 'park',
+  green_spaces: 'park',
   'green-space': 'park',
+  'green-spaces': 'park',
   greenspace: 'park',
+  greenspaces: 'park',
   restaurant: 'restaurant',
+  restaurants: 'restaurant',
   food: 'restaurant',
+  foods: 'restaurant',
   eat: 'restaurant',
+  eats: 'restaurant',
 };
 
 export function getOsmCategoryMapping() {
@@ -40,7 +55,22 @@ export function normalizePlaceCategory(type = '') {
   const normalized = String(type || '').trim().toLowerCase();
   if (CATEGORY_ALIASES[normalized]) return CATEGORY_ALIASES[normalized];
   if (PLACE_CATEGORIES.some((category) => category.id === normalized)) return normalized;
+  const tokenMatch = normalized
+    .split(/[^\p{L}\p{N}_-]+/u)
+    .map((token) => token.trim())
+    .find((token) => CATEGORY_ALIASES[token] || PLACE_CATEGORIES.some((category) => category.id === token));
+  if (tokenMatch) return CATEGORY_ALIASES[tokenMatch] || tokenMatch;
   return 'generic';
+}
+
+function normalizeSearchText(value = '') {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
 }
 
 function tagSelector(kind, key, value, radius, lat, lng) {
@@ -162,6 +192,15 @@ export async function searchPlaces(type, lat = HCM_CENTER[1], lng = HCM_CENTER[0
 
 export async function searchByKeyword(keyword, lat, lng, radius = 2500) {
   const all = await Promise.all(PLACE_CATEGORIES.map((category) => searchPlaces(category.id, lat, lng, radius)));
-  const normalized = keyword.trim().toLowerCase();
-  return all.flatMap((result) => result.places).filter((place) => place.name.toLowerCase().includes(normalized));
+  const normalized = normalizeSearchText(keyword);
+  return all.flatMap((result) => result.places).filter((place) => {
+    const haystack = normalizeSearchText([
+      place.name,
+      place.id,
+      place.type,
+      place.district,
+      ...(Array.isArray(place.tags) ? place.tags : []),
+    ].filter(Boolean).join(' '));
+    return haystack.includes(normalized);
+  });
 }
