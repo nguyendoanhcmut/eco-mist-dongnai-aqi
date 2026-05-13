@@ -12,6 +12,12 @@ const OSRM_ATTEMPTS = 2;
 const ENRICHMENT_TIMEOUT_MS = 3200;
 const ROUTE_TOTAL_TIMEOUT_MS = 4400;
 const COOL_DETOUR_MAX_RATIO = 1.35;
+const SHORT_TRIP_DISTANCE_M = 1800;
+const SHORT_TRIP_DETOUR_MAX_RATIO = 1.2;
+const MATERIAL_COMFORT_GAIN = 8;
+const SUPPORTING_COMFORT_GAIN = 5;
+const SUPPORTING_GREEN_GAIN = 10;
+const MATERIAL_GREEN_GAIN = 16;
 const MIN_ROAD_OPTION_COORDINATES = 3;
 const FASTEST_ROUTE_LABEL = 'Tuyến nhanh nhất';
 const COOL_ROUTE_LABEL = 'Tuyến mát ước tính';
@@ -269,10 +275,17 @@ function createDetourBaseline(routes) {
   };
 }
 
-function isWithinDetourGuard(route) {
+function practicalDetourMaxRatio(baseline) {
+  return baseline?.distance <= SHORT_TRIP_DISTANCE_M
+    ? SHORT_TRIP_DETOUR_MAX_RATIO
+    : COOL_DETOUR_MAX_RATIO;
+}
+
+function isWithinDetourGuard(route, baseline = null) {
+  const maxRatio = practicalDetourMaxRatio(baseline);
   return (
-    route.detourRatio.distance <= COOL_DETOUR_MAX_RATIO
-    && route.detourRatio.duration <= COOL_DETOUR_MAX_RATIO
+    route.detourRatio.distance <= maxRatio
+    && route.detourRatio.duration <= maxRatio
   );
 }
 
@@ -309,6 +322,43 @@ function routeGeometryKey(route) {
   return (route.geometry?.coordinates || [])
     .map(([lng, lat]) => `${Number(lng).toFixed(6)},${Number(lat).toFixed(6)}`)
     .join('|');
+}
+
+function routeBenefit(candidate, baselineRoute) {
+  const candidateEnvironment = candidate.environment || DEFAULT_ENVIRONMENT;
+  const baselineEnvironment = baselineRoute.environment || DEFAULT_ENVIRONMENT;
+
+  return {
+    comfortGain: (Number(candidate.comfortScore) || 0) - (Number(baselineRoute.comfortScore) || 0),
+    greenGain: (Number(candidate.greenScore) || 0) - (Number(baselineRoute.greenScore) || 0),
+    aqiGain: (Number(baselineEnvironment.avgAQI) || DEFAULT_ENVIRONMENT.avgAQI) - (Number(candidateEnvironment.avgAQI) || DEFAULT_ENVIRONMENT.avgAQI),
+    pm25Gain: (Number(baselineEnvironment.avgPM25) || DEFAULT_ENVIRONMENT.avgPM25) - (Number(candidateEnvironment.avgPM25) || DEFAULT_ENVIRONMENT.avgPM25),
+    tempGain: (Number(baselineEnvironment.avgTemp) || DEFAULT_ENVIRONMENT.avgTemp) - (Number(candidateEnvironment.avgTemp) || DEFAULT_ENVIRONMENT.avgTemp),
+    uvGain: (Number(baselineEnvironment.avgUV) || DEFAULT_ENVIRONMENT.avgUV) - (Number(candidateEnvironment.avgUV) || DEFAULT_ENVIRONMENT.avgUV),
+  };
+}
+
+function hasMaterialCoolBenefit(candidate, fastest) {
+  const benefit = routeBenefit(candidate, fastest);
+  const hasEnvironmentalGain = (
+    benefit.aqiGain >= 12
+    || benefit.pm25Gain >= 4
+    || benefit.tempGain >= 1.5
+    || benefit.uvGain >= 1
+  );
+  const hasStrongEnvironmentalGain = (
+    benefit.aqiGain >= 25
+    || benefit.pm25Gain >= 8
+    || benefit.tempGain >= 3
+    || benefit.uvGain >= 2
+  );
+
+  return (
+    benefit.comfortGain >= MATERIAL_COMFORT_GAIN
+    || (benefit.comfortGain >= SUPPORTING_COMFORT_GAIN && benefit.greenGain >= SUPPORTING_GREEN_GAIN)
+    || (benefit.greenGain >= MATERIAL_GREEN_GAIN && hasEnvironmentalGain)
+    || (benefit.comfortGain >= SUPPORTING_COMFORT_GAIN - 1 && hasStrongEnvironmentalGain)
+  );
 }
 
 function hasRoadFollowingOsrmGeometry(route) {
@@ -351,7 +401,8 @@ function pickRouteCandidateRoutes(routes) {
   const coolCandidates = validRoutes
     .filter((route) => route !== fastest && routeGeometryKey(route) !== fastestGeometryKey)
     .map((route) => withDetourRatio(route, baseline))
-    .filter(isWithinDetourGuard)
+    .filter((route) => isWithinDetourGuard(route, baseline))
+    .filter((route) => hasMaterialCoolBenefit(route, fastest))
     .sort(compareCoolRoutes);
   const coolest = coolCandidates[0];
 

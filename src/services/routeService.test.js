@@ -4,6 +4,8 @@ import { getAlternativeRoutes, getRoute } from './routeService.js';
 
 const ORIGIN = { lat: 10.7769, lng: 106.7009 };
 const DESTINATION = { lat: 10.7893, lng: 106.7218 };
+const TAO_DAN = { lat: 10.7757, lng: 106.6925 };
+const LE_VAN_TAM = { lat: 10.7905, lng: 106.6931 };
 
 function jsonResponse(data, { ok = true, status = 200 } = {}) {
   return {
@@ -355,6 +357,131 @@ test('popup route candidate mode skips cool option when best cool geometry dupli
     assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
     assert.deepEqual(routes[0].geometry.coordinates, duplicatedRoadRoute);
     assert.equal(routes.some((route) => route.label === 'Tuyến mát ước tính'), false);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('Tao Đàn short park trip omits equal-benefit cool detours', async () => {
+  const fastestParkRoute = [[ORIGIN.lng, ORIGIN.lat], [106.6988, 10.7766], [106.6951, 10.7761], [TAO_DAN.lng, TAO_DAN.lat]];
+  const fartherEqualBenefit = [[ORIGIN.lng, ORIGIN.lat], [106.7012, 10.7796], [106.6964, 10.7801], [TAO_DAN.lng, TAO_DAN.lat]];
+  const restoreFetch = installFetch(async (url) => {
+    const href = String(url);
+    if (href.includes('/route/v1/driving/')) {
+      return osrmResponse([
+        osrmRoute({ coordinates: fastestParkRoute, duration: 300, distance: 1200 }),
+        osrmRoute({ coordinates: fartherEqualBenefit, duration: 390, distance: 1520 }),
+      ]);
+    }
+    if (href.includes('air-quality-api.open-meteo.com')) return weatherResponse({ aqi: 74, pm25: 16, pm10: 28, uv: 5, temp: 31 }).air;
+    if (href.includes('api.open-meteo.com')) return weatherResponse({ aqi: 74, pm25: 16, pm10: 28, uv: 5, temp: 31 }).weather;
+    return jsonResponse({ elements: [{ type: 'count', tags: { total: '4' } }] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(
+      TAO_DAN.lat,
+      TAO_DAN.lng,
+      ORIGIN.lat,
+      ORIGIN.lng,
+      'coolest',
+      { candidateMode: 'cool' },
+    );
+
+    assert.equal(routes.length, 1);
+    assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
+    assert.deepEqual(routes[0].geometry.coordinates, fastestParkRoute);
+    assert.equal(routes.some((route) => route.label === 'Tuyến mát ước tính'), false);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('Lê Văn Tám candidate mode keeps only unique practical road route for duplicate or weak alternatives', async () => {
+  const fastestParkRoute = [[ORIGIN.lng, ORIGIN.lat], [106.6991, 10.7811], [106.6952, 10.7862], [LE_VAN_TAM.lng, LE_VAN_TAM.lat]];
+  const duplicateFastest = [[ORIGIN.lng, ORIGIN.lat], [106.6991, 10.7811], [106.6952, 10.7862], [LE_VAN_TAM.lng, LE_VAN_TAM.lat]];
+  const weakLongerAlternative = [[ORIGIN.lng, ORIGIN.lat], [106.7044, 10.7838], [106.7018, 10.7892], [LE_VAN_TAM.lng, LE_VAN_TAM.lat]];
+  const straightLineFallback = [[ORIGIN.lng, ORIGIN.lat], [LE_VAN_TAM.lng, LE_VAN_TAM.lat]];
+  const restoreFetch = installFetch(async (url) => {
+    const href = String(url);
+    if (href.includes('/route/v1/driving/')) {
+      return osrmResponse([
+        osrmRoute({ coordinates: fastestParkRoute, duration: 640, distance: 2300 }),
+        osrmRoute({ coordinates: duplicateFastest, duration: 650, distance: 2350 }),
+        osrmRoute({ coordinates: weakLongerAlternative, duration: 780, distance: 2860 }),
+        osrmRoute({ coordinates: straightLineFallback, duration: 610, distance: 2050 }),
+      ]);
+    }
+    if (href.includes('air-quality-api.open-meteo.com')) return weatherResponse({ aqi: 70, pm25: 15, pm10: 25, uv: 4, temp: 30 }).air;
+    if (href.includes('api.open-meteo.com')) return weatherResponse({ aqi: 70, pm25: 15, pm10: 25, uv: 4, temp: 30 }).weather;
+    return jsonResponse({ elements: [{ type: 'count', tags: { total: '3' } }] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(
+      LE_VAN_TAM.lat,
+      LE_VAN_TAM.lng,
+      ORIGIN.lat,
+      ORIGIN.lng,
+      'coolest',
+      { candidateMode: 'cool' },
+    );
+
+    assert.equal(routes.length, 1);
+    assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
+    assert.deepEqual(routes[0].geometry.coordinates, fastestParkRoute);
+    assert.equal(routes.some((route) => route.source === 'fallback'), false);
+    assert.equal(routes.some((route) => route.label === 'Tuyến mát ước tính'), false);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('materially cooler distinct OSRM route is shown beside fastest when benefit and detour guards pass', async () => {
+  const practicalFastest = [[ORIGIN.lng, ORIGIN.lat], [106.7002, 10.7812], [106.6968, 10.7868], [LE_VAN_TAM.lng, LE_VAN_TAM.lat]];
+  const materiallyCooler = [[ORIGIN.lng, ORIGIN.lat], [106.7048, 10.7818], [106.7012, 10.7884], [LE_VAN_TAM.lng, LE_VAN_TAM.lat]];
+  const restoreFetch = installFetch(async (url, options) => {
+    const href = String(url);
+    const body = String(options?.body || '');
+    if (href.includes('/route/v1/driving/')) {
+      return osrmResponse([
+        osrmRoute({ coordinates: practicalFastest, duration: 640, distance: 2300 }),
+        osrmRoute({ coordinates: materiallyCooler, duration: 735, distance: 2640 }),
+      ]);
+    }
+    const coolSample = href.includes('latitude=10.7818') || href.includes('longitude=106.7048') || href.includes('latitude=10.7884');
+    if (href.includes('air-quality-api.open-meteo.com')) {
+      return weatherResponse(coolSample ? { aqi: 32, pm25: 6, pm10: 12, uv: 2, temp: 28 } : { aqi: 92, pm25: 24, pm10: 40, uv: 6, temp: 33 }).air;
+    }
+    if (href.includes('api.open-meteo.com')) {
+      return weatherResponse(coolSample ? { aqi: 32, pm25: 6, pm10: 12, uv: 2, temp: 28 } : { aqi: 92, pm25: 24, pm10: 40, uv: 6, temp: 33 }).weather;
+    }
+    if (body.includes('10.7818') || body.includes('106.7048')) {
+      return jsonResponse({ elements: [{ type: 'count', tags: { total: '16', nodes: '12', ways: '4' } }] });
+    }
+    return jsonResponse({ elements: [{ type: 'count', tags: { total: '1' } }] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(
+      LE_VAN_TAM.lat,
+      LE_VAN_TAM.lng,
+      ORIGIN.lat,
+      ORIGIN.lng,
+      'coolest',
+      { candidateMode: 'cool' },
+    );
+
+    assert.equal(routes.length, 2);
+    assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
+    assertPopupRoadOption(routes[1], { label: 'Tuyến mát ước tính', preference: 'coolest' });
+    assert.deepEqual(routes[0].geometry.coordinates, practicalFastest);
+    assert.deepEqual(routes[1].geometry.coordinates, materiallyCooler);
+    assert.notDeepEqual(routes[0].geometry.coordinates, routes[1].geometry.coordinates);
+    assert.equal(routes[1].comfortScore - routes[0].comfortScore >= 8, true);
+    assert.equal(routes[1].greenScore > routes[0].greenScore, true);
+    assert.equal(routes[1].detourRatio.distance <= 1.2, true);
+    assert.equal(routes[1].detourRatio.duration <= 1.2, true);
   } finally {
     restoreFetch();
   }

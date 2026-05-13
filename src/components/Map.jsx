@@ -534,6 +534,32 @@ function Map({
 
   useEffect(() => {
     const map = mapRef.current
+    if (!map) return undefined
+
+    let disposed = false
+    const syncCurrentGreenOverlay = () => {
+      if (disposed) return false
+      const result = syncGreenOverlayLayers(map)
+      publishGreenOverlayDebugHandle(mapRef)
+      return result.status !== 'deferred'
+    }
+
+    if (syncCurrentGreenOverlay()) return undefined
+
+    map.once('load', syncCurrentGreenOverlay)
+    map.on('styledata', syncCurrentGreenOverlay)
+    map.on('idle', syncCurrentGreenOverlay)
+
+    return () => {
+      disposed = true
+      map.off('load', syncCurrentGreenOverlay)
+      map.off('styledata', syncCurrentGreenOverlay)
+      map.off('idle', syncCurrentGreenOverlay)
+    }
+  }, [mapTheme])
+
+  useEffect(() => {
+    const map = mapRef.current
     if (!map?.getSource('stations')) return
     map.getSource('stations').setData(geoJson)
   }, [geoJson])

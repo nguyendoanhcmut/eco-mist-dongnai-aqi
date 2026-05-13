@@ -64,7 +64,7 @@ export function getGreenOverlayLayerSummary(map) {
   }
 
   const source = map.getSource?.(GREEN_OVERLAY_SOURCE_ID) || null;
-  const styleLayers = map.getStyle?.().layers || [];
+  const styleLayers = map.getStyle?.()?.layers || [];
   const styleLayerIds = styleLayers.map((layer) => layer.id);
   const overlayLayers = styleLayers.filter((layer) => GREEN_OVERLAY_LAYER_IDS.includes(layer.id));
   const overlayIndexes = overlayLayers.map((layer) => styleLayerIds.indexOf(layer.id));

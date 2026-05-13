@@ -143,3 +143,36 @@ test('green overlay defers while style reloads and removes stale overlay artifac
   assert.equal(summary.layerCount, 0);
   assert.equal(summary.overlayBelowRouteBest, true);
 });
+
+test('green overlay remains hidden while park route-best is drawable', () => {
+  const map = createMockMap();
+  map.addSource(GREEN_OVERLAY_SOURCE_ID, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: GREEN_OVERLAY_FILL_LAYER_ID, type: 'fill', source: GREEN_OVERLAY_SOURCE_ID });
+  map.addLayer({ id: GREEN_OVERLAY_LINE_LAYER_ID, type: 'line', source: GREEN_OVERLAY_SOURCE_ID });
+
+  syncRouteLayer(map, [{
+    id: 'fastest',
+    label: 'Tuyến nhanh nhất',
+    source: 'osrm',
+    geometry: {
+      type: 'LineString',
+      coordinates: [
+        [106.7009, 10.7769],
+        [106.6991, 10.7811],
+        [106.6931, 10.7905],
+      ],
+    },
+  }]);
+
+  const result = syncGreenOverlayLayers(map);
+  const summary = getGreenOverlayLayerSummary(map);
+
+  assert.equal(result.status, 'disabled');
+  assert.equal(Boolean(map.getLayer('route-best')), true);
+  assert.equal(summary.disabled, true);
+  assert.equal(summary.hasSource, false);
+  assert.equal(summary.layerCount, 0);
+  assert.deepEqual(summary.layerIds, []);
+  assert.deepEqual(summary.layerTypes, []);
+  assert.equal(summary.overlayBelowRouteBest, true);
+});
