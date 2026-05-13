@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getAlternativeRoutes, getRoute } from './routeService.js';
+import { DEFAULT_DEMO_DESTINATION, DEFAULT_DEMO_ORIGIN } from '../config.js';
 
 const ORIGIN = { lat: 10.7769, lng: 106.7009 };
 const DESTINATION = { lat: 10.7893, lng: 106.7218 };
@@ -99,6 +100,13 @@ function assertPopupRoadOption(route, { label, preference } = {}) {
   if (preference) assert.equal(route.preference, preference);
 }
 
+function assertSingleEstimatedCoolRoute(routes) {
+  assert.equal(routes.length, 1);
+  assertPopupRoadOption(routes[0], { label: 'Tuyến mát ước tính', preference: 'coolest' });
+  assert.notEqual(routes[0].label, 'Tuyến nhanh nhất');
+  assert.notEqual(routes[0].preference, 'fastest');
+}
+
 function assertFallbackEndpoints(route) {
   const coordinates = route.geometry.coordinates;
   assert.deepEqual(coordinates[0], [ORIGIN.lng, ORIGIN.lat]);
@@ -176,7 +184,7 @@ test('route selection chooses fastest duration and coolest highest comfort among
   }
 });
 
-test('popup route candidate mode returns fastest and cooler valid OSRM road alternatives', async () => {
+test('popup route candidate mode returns one estimated cool route from the best practical OSRM alternative', async () => {
   const fastPolluted = [[ORIGIN.lng, ORIGIN.lat], [106.704, 10.779], [106.707, 10.782], [DESTINATION.lng, DESTINATION.lat]];
   const coolGreen = [[ORIGIN.lng, ORIGIN.lat], [106.714, 10.787], [106.716, 10.789], [DESTINATION.lng, DESTINATION.lat]];
   const balancedCool = [[ORIGIN.lng, ORIGIN.lat], [106.718, 10.788], [106.719, 10.786], [DESTINATION.lng, DESTINATION.lat]];
@@ -221,21 +229,18 @@ test('popup route candidate mode returns fastest and cooler valid OSRM road alte
       { candidateMode: 'cool' },
     );
 
-    assert.equal(routes.length, 2);
-    assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
-    assertPopupRoadOption(routes[1], { label: 'Tuyến mát ước tính', preference: 'coolest' });
-    assert.equal(routes[0].duration, 540);
-    assert.deepEqual(routes[0].geometry.coordinates, fastPolluted);
-    assert.deepEqual(routes[1].geometry.coordinates, coolGreen);
-    assert.equal(routes[1].comfortScore > routes[0].comfortScore, true);
-    assert.equal(routes[1].greenScore > routes[0].greenScore, true);
+    assertSingleEstimatedCoolRoute(routes);
+    assert.deepEqual(routes[0].geometry.coordinates, coolGreen);
+    assert.equal(routes[0].duration, 700);
+    assert.equal(routes[0].comfortScore > 70, true);
+    assert.equal(routes[0].greenScore > 0, true);
     assert.equal(routes.every((route) => route.detourRatio.distance <= 1.35 && route.detourRatio.duration <= 1.35), true);
   } finally {
     restoreFetch();
   }
 });
 
-test('popup route candidate mode keeps the cool choice inside the detour guard', async () => {
+test('popup route candidate mode returns one estimated cool route inside the detour guard', async () => {
   const shortPolluted = [[ORIGIN.lng, ORIGIN.lat], [106.704, 10.779], [106.708, 10.781], [DESTINATION.lng, DESTINATION.lat]];
   const boundedCool = [[ORIGIN.lng, ORIGIN.lat], [106.716, 10.786], [106.717, 10.787], [DESTINATION.lng, DESTINATION.lat]];
   const excessiveGreen = [[ORIGIN.lng, ORIGIN.lat], [106.735, 10.805], [106.736, 10.807], [DESTINATION.lng, DESTINATION.lat]];
@@ -280,11 +285,8 @@ test('popup route candidate mode keeps the cool choice inside the detour guard',
       { candidateMode: 'cool' },
     );
 
-    assert.equal(routes.length, 2);
-    assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
-    assertPopupRoadOption(routes[1], { label: 'Tuyến mát ước tính', preference: 'coolest' });
-    assert.deepEqual(routes[0].geometry.coordinates, shortPolluted);
-    assert.deepEqual(routes[1].geometry.coordinates, boundedCool);
+    assertSingleEstimatedCoolRoute(routes);
+    assert.deepEqual(routes[0].geometry.coordinates, boundedCool);
     assert.equal(routes.some((route) => JSON.stringify(route.geometry.coordinates) === JSON.stringify(excessiveGreen)), false);
     assert.equal(routes.every((route) => route.detourRatio.distance <= 1.35 && route.detourRatio.duration <= 1.35), true);
   } finally {
@@ -292,7 +294,7 @@ test('popup route candidate mode keeps the cool choice inside the detour guard',
   }
 });
 
-test('popup route candidate mode returns only fastest when OSRM has one valid road route', async () => {
+test('popup route candidate mode labels the only valid road route as estimated cool', async () => {
   const onlyRoadRoute = [[ORIGIN.lng, ORIGIN.lat], [106.704, 10.779], [106.707, 10.782], [DESTINATION.lng, DESTINATION.lat]];
   const restoreFetch = installFetch(async (url) => {
     const href = String(url);
@@ -318,17 +320,15 @@ test('popup route candidate mode returns only fastest when OSRM has one valid ro
       { candidateMode: 'cool' },
     );
 
-    assert.equal(routes.length, 1);
-    assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
+    assertSingleEstimatedCoolRoute(routes);
     assert.deepEqual(routes[0].geometry.coordinates, onlyRoadRoute);
     assert.equal(routes.some((route) => route.source === 'fallback'), false);
-    assert.equal(routes.some((route) => route.label === 'Tuyến mát ước tính'), false);
   } finally {
     restoreFetch();
   }
 });
 
-test('popup route candidate mode skips cool option when best cool geometry duplicates fastest', async () => {
+test('popup route candidate mode skips duplicate geometry and keeps one estimated cool route', async () => {
   const duplicatedRoadRoute = [[ORIGIN.lng, ORIGIN.lat], [106.704, 10.779], [106.707, 10.782], [DESTINATION.lng, DESTINATION.lat]];
   const restoreFetch = installFetch(async (url) => {
     const href = String(url);
@@ -353,10 +353,8 @@ test('popup route candidate mode skips cool option when best cool geometry dupli
       { candidateMode: 'cool' },
     );
 
-    assert.equal(routes.length, 1);
-    assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
+    assertSingleEstimatedCoolRoute(routes);
     assert.deepEqual(routes[0].geometry.coordinates, duplicatedRoadRoute);
-    assert.equal(routes.some((route) => route.label === 'Tuyến mát ước tính'), false);
   } finally {
     restoreFetch();
   }
@@ -388,10 +386,8 @@ test('Tao Đàn short park trip omits equal-benefit cool detours', async () => {
       { candidateMode: 'cool' },
     );
 
-    assert.equal(routes.length, 1);
-    assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
+    assertSingleEstimatedCoolRoute(routes);
     assert.deepEqual(routes[0].geometry.coordinates, fastestParkRoute);
-    assert.equal(routes.some((route) => route.label === 'Tuyến mát ước tính'), false);
   } finally {
     restoreFetch();
   }
@@ -427,17 +423,15 @@ test('Lê Văn Tám candidate mode keeps only unique practical road route for du
       { candidateMode: 'cool' },
     );
 
-    assert.equal(routes.length, 1);
-    assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
+    assertSingleEstimatedCoolRoute(routes);
     assert.deepEqual(routes[0].geometry.coordinates, fastestParkRoute);
     assert.equal(routes.some((route) => route.source === 'fallback'), false);
-    assert.equal(routes.some((route) => route.label === 'Tuyến mát ước tính'), false);
   } finally {
     restoreFetch();
   }
 });
 
-test('materially cooler distinct OSRM route is shown beside fastest when benefit and detour guards pass', async () => {
+test('materially cooler distinct OSRM route is selected as the single estimated cool route', async () => {
   const practicalFastest = [[ORIGIN.lng, ORIGIN.lat], [106.7002, 10.7812], [106.6968, 10.7868], [LE_VAN_TAM.lng, LE_VAN_TAM.lat]];
   const materiallyCooler = [[ORIGIN.lng, ORIGIN.lat], [106.7048, 10.7818], [106.7012, 10.7884], [LE_VAN_TAM.lng, LE_VAN_TAM.lat]];
   const restoreFetch = installFetch(async (url, options) => {
@@ -472,16 +466,54 @@ test('materially cooler distinct OSRM route is shown beside fastest when benefit
       { candidateMode: 'cool' },
     );
 
-    assert.equal(routes.length, 2);
-    assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
-    assertPopupRoadOption(routes[1], { label: 'Tuyến mát ước tính', preference: 'coolest' });
-    assert.deepEqual(routes[0].geometry.coordinates, practicalFastest);
-    assert.deepEqual(routes[1].geometry.coordinates, materiallyCooler);
-    assert.notDeepEqual(routes[0].geometry.coordinates, routes[1].geometry.coordinates);
-    assert.equal(routes[1].comfortScore - routes[0].comfortScore >= 8, true);
-    assert.equal(routes[1].greenScore > routes[0].greenScore, true);
-    assert.equal(routes[1].detourRatio.distance <= 1.2, true);
-    assert.equal(routes[1].detourRatio.duration <= 1.2, true);
+    assertSingleEstimatedCoolRoute(routes);
+    assert.deepEqual(routes[0].geometry.coordinates, materiallyCooler);
+    assert.notDeepEqual(routes[0].geometry.coordinates, practicalFastest);
+    assert.equal(routes[0].comfortScore >= 70, true);
+    assert.equal(routes[0].greenScore > 0, true);
+    assert.equal(routes[0].detourRatio.distance <= 1.2, true);
+    assert.equal(routes[0].detourRatio.duration <= 1.2, true);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('default demo candidate route uses Ga Metro Thảo Điền to HCMUT and returns one estimated cool road route', async () => {
+  const defaultDemoRoad = [
+    [DEFAULT_DEMO_ORIGIN.lng, DEFAULT_DEMO_ORIGIN.lat],
+    [106.728, 10.795],
+    [106.702, 10.786],
+    [106.679, 10.779],
+    [DEFAULT_DEMO_DESTINATION.lng, DEFAULT_DEMO_DESTINATION.lat],
+  ];
+  const calls = [];
+  const restoreFetch = installFetch(async (url, options) => {
+    const href = String(url);
+    calls.push({ url: href, options });
+    if (href.includes('/route/v1/driving/')) {
+      return osrmResponse([osrmRoute({ coordinates: defaultDemoRoad, duration: 1780, distance: 9400 })]);
+    }
+    if (href.includes('air-quality-api.open-meteo.com')) return weatherResponse({ aqi: 52, pm25: 11, pm10: 20, uv: 4, temp: 30 }).air;
+    if (href.includes('api.open-meteo.com')) return weatherResponse({ aqi: 52, pm25: 11, pm10: 20, uv: 4, temp: 30 }).weather;
+    return jsonResponse({ elements: [{ type: 'count', tags: { total: '8' } }] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(
+      DEFAULT_DEMO_DESTINATION.lat,
+      DEFAULT_DEMO_DESTINATION.lng,
+      DEFAULT_DEMO_ORIGIN.lat,
+      DEFAULT_DEMO_ORIGIN.lng,
+      'coolest',
+      { candidateMode: 'cool' },
+    );
+
+    assertSingleEstimatedCoolRoute(routes);
+    assert.deepEqual(routes[0].geometry.coordinates[0], [DEFAULT_DEMO_ORIGIN.lng, DEFAULT_DEMO_ORIGIN.lat]);
+    assert.deepEqual(routes[0].geometry.coordinates.at(-1), [DEFAULT_DEMO_DESTINATION.lng, DEFAULT_DEMO_DESTINATION.lat]);
+    const osrmUrl = calls.find((call) => call.url.includes('/route/v1/driving/'))?.url;
+    assert.match(osrmUrl, /106\.7406,10\.8012;106\.6578,10\.7724/);
+    assert.doesNotMatch(osrmUrl, /106\.7009,10\.7769|B%E1%BA%BFn|Ben/);
   } finally {
     restoreFetch();
   }

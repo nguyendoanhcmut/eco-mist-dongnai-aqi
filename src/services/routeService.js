@@ -396,7 +396,6 @@ function pickRouteCandidateRoutes(routes) {
 
   const baseline = createDetourBaseline(validRoutes);
   const fastest = [...validRoutes].sort(compareFastestRoutes)[0];
-  const fastestOption = withRouteCandidateMetadata(fastest, 'fastest', baseline);
   const fastestGeometryKey = routeGeometryKey(fastest);
   const coolCandidates = validRoutes
     .filter((route) => route !== fastest && routeGeometryKey(route) !== fastestGeometryKey)
@@ -404,9 +403,9 @@ function pickRouteCandidateRoutes(routes) {
     .filter((route) => isWithinDetourGuard(route, baseline))
     .filter((route) => hasMaterialCoolBenefit(route, fastest))
     .sort(compareCoolRoutes);
-  const coolest = coolCandidates[0];
+  const selectedRoute = coolCandidates[0] || fastest;
 
-  return coolest ? [fastestOption, withRouteCandidateMetadata(coolest, 'coolest', baseline)] : [fastestOption];
+  return [withRouteCandidateMetadata(selectedRoute, 'coolest', baseline)];
 }
 
 async function buildFallbackRoutePool(toLat, toLng, fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng, { deadline } = {}) {

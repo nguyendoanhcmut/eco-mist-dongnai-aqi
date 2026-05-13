@@ -10,7 +10,7 @@ import { createLatestRouteRunner } from './services/latestRouteRunner.js'
 import { getAlternativeRoutes } from './services/routeService.js'
 import { getWeather } from './services/weatherService.js'
 import { HCM_PLACES } from './data/hcmPlaces.js'
-import { DEFAULT_DEMO_ORIGIN, HCM_CENTER, USER_LOCATION } from './config.js'
+import { DEFAULT_DEMO_DESTINATION, DEFAULT_DEMO_ORIGIN, HCM_CENTER, USER_LOCATION } from './config.js'
 import { normalizeRoutePreference, normalizeRouteToolArgs } from './services/routeContract.js'
 import { createPlacePopupSelection, createSearchPlace } from './services/placePopupFlow.js'
 import { startGpsWatch } from './services/gpsLocation.js'
@@ -63,9 +63,16 @@ function getAqiStatus(aqi) {
   return 'good'
 }
 
+function sameRoutePoint(first = {}, second = {}) {
+  return Math.abs(Number(first.lat) - Number(second.lat)) < 0.00001
+    && Math.abs(Number(first.lng) - Number(second.lng)) < 0.00001
+}
+
 function App() {
   const routeRunnerRef = useRef(createLatestRouteRunner())
   const validationEventsRef = useRef([])
+  const lastRoutedEndpointRef = useRef(null)
+  const endpointRouteRefreshKeyRef = useRef('')
   const [liveAqi, setLiveAqi] = useState({})
   const [, setApiStatus] = useState('loading')
   const [isFetching, setIsFetching] = useState(true)
@@ -81,14 +88,20 @@ function App() {
     role: 'origin',
     important: true,
   }), [])
+  const defaultDestinationPlace = useMemo(() => createRegistryPlace(findPlaceById(DEFAULT_DEMO_DESTINATION.id) || DEFAULT_DEMO_DESTINATION, {
+    ...DEFAULT_DEMO_DESTINATION,
+    name: DEFAULT_DEMO_DESTINATION.label,
+    source: 'default',
+    role: 'destination',
+    important: true,
+  }), [])
   const [manualOrigin, setManualOrigin] = useState(null)
-  const [manualDestination, setManualDestination] = useState(null)
+  const [manualDestination, setManualDestination] = useState(defaultDestinationPlace)
   const [gpsPlace, setGpsPlace] = useState(null)
   const [gpsEnabled, setGpsEnabled] = useState(false)
   const [gpsStatus, setGpsStatus] = useState('idle')
   const [gpsError, setGpsError] = useState(null)
   const gpsWatcherRef = useRef(null)
-  const gpsRouteRefreshKeyRef = useRef('')
   const [endpointMode, setEndpointMode] = useState('destination')
   const activeOrigin = useMemo(() => resolveActiveOrigin({
     gpsEnabled,
@@ -297,17 +310,25 @@ function App() {
           const nextRoutes = await getAlternativeRoutes(toLat, toLng, fromLat, fromLng, routePreference, {
             candidateMode,
           })
-          return candidateMode === 'cool' ? nextRoutes.slice(0, 2) : nextRoutes.slice(0, 1)
+          return candidateMode === 'cool' ? nextRoutes.slice(0, 1) : nextRoutes.slice(0, 1)
         },
         commitRoutes: (nextRoutes) => {
           if (candidateMode === 'cool') {
-            setRouteCandidates(nextRoutes.slice(0, 2))
+            setRouteCandidates(nextRoutes.slice(0, 1))
             setRoutes(nextRoutes.slice(0, 1))
+            if (nextRoutes.length > 0) {
+              lastRoutedEndpointRef.current = { fromLat, fromLng, toLat, toLng }
+              endpointRouteRefreshKeyRef.current = `${fromLat},${fromLng}->${toLat},${toLng}`
+            }
             return
           }
 
           setRouteCandidates([])
           setRoutes(nextRoutes.slice(0, 1))
+          if (nextRoutes.length > 0) {
+            lastRoutedEndpointRef.current = { fromLat, fromLng, toLat, toLng }
+            endpointRouteRefreshKeyRef.current = `${fromLat},${fromLng}->${toLat},${toLng}`
+          }
         },
       })
 
@@ -386,18 +407,36 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!gpsEnabled || !gpsPlace || !activeDestination || routes.length === 0) return
-    const key = `${gpsPlace.lat},${gpsPlace.lng}->${activeDestination.id || activeDestination.lat}`
-    if (gpsRouteRefreshKeyRef.current === key) return
-    gpsRouteRefreshKeyRef.current = key
+    if (!activeOrigin || !activeDestination) return
+    const key = `${activeOrigin.lat},${activeOrigin.lng}->${activeDestination.lat},${activeDestination.lng}`
+    if (endpointRouteRefreshKeyRef.current === key) return
+
+    const lastEndpoint = lastRoutedEndpointRef.current
+    const destinationMatchesLastRoute = lastEndpoint && sameRoutePoint(activeDestination, {
+      lat: lastEndpoint.toLat,
+      lng: lastEndpoint.toLng,
+    })
+    const originChangedForActiveRoute = destinationMatchesLastRoute && !sameRoutePoint(activeOrigin, {
+      lat: lastEndpoint.fromLat,
+      lng: lastEndpoint.fromLng,
+    })
+    const isDefaultDemoDestination = activeDestination.id === DEFAULT_DEMO_DESTINATION.id && activeDestination.source === 'default'
+    const isManualDestination = activeDestination.source === 'manual'
+
+    if (!isDefaultDemoDestination && !isManualDestination && !originChangedForActiveRoute) return
+
+    endpointRouteRefreshKeyRef.current = key
+    setRoutes([])
+    setRouteCandidates([])
     runRouteCalculation({
       toLat: activeDestination.lat,
       toLng: activeDestination.lng,
-      fromLat: gpsPlace.lat,
-      fromLng: gpsPlace.lng,
+      fromLat: activeOrigin.lat,
+      fromLng: activeOrigin.lng,
       preference: 'coolest',
+      candidateMode: 'cool',
     }).catch(() => {})
-  }, [activeDestination, gpsEnabled, gpsPlace, routes.length, runRouteCalculation])
+  }, [activeDestination, activeOrigin, runRouteCalculation])
 
   const navigateMap = useCallback(async ({ placeName, lat, lng, preference } = {}) => {
     const normalized = placeName?.trim().toLowerCase()
@@ -689,11 +728,11 @@ function App() {
         {routeCandidates.length > 0 && (
           <section
             className="route-candidates-panel"
-            aria-label={routeCandidates.length > 1 ? 'Gợi ý tuyến nhanh và mát' : 'Gợi ý tuyến nhanh nhất'}
+            aria-label="Tuyến mát ước tính"
           >
-            <div className="route-candidates-title">Chọn tuyến đường</div>
+            <div className="route-candidates-title">Tuyến mát ước tính</div>
             <div className="route-candidates-list">
-              {routeCandidates.map((candidate, index) => {
+              {routeCandidates.map((candidate) => {
                 const isActive = routes[0]?.id === candidate.id
                 return (
                   <button
@@ -703,7 +742,7 @@ function App() {
                     aria-pressed={isActive}
                     onClick={() => handleSelectRouteCandidate(candidate)}
                   >
-                    <span className="route-candidate-name">{candidate.label || (index === 0 ? 'Tuyến nhanh nhất' : 'Tuyến mát ước tính')}</span>
+                    <span className="route-candidate-name">{candidate.label || 'Tuyến mát ước tính'}</span>
                     <span className="route-candidate-meta">
                       {candidate.distanceText} · {candidate.durationText} · Dễ chịu {Math.round(candidate.comfortScore || 0)}/100
                     </span>

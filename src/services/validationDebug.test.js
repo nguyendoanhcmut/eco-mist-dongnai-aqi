@@ -31,7 +31,6 @@ function routeFixture(overrides = {}) {
 
 test('validation snapshot exposes fresh-state and shared route contract summaries without raw secrets', () => {
   const firstRoute = routeFixture();
-  const secondRoute = routeFixture({ id: 'cool-candidate-2', candidateRank: 2, comfortScore: 76 });
   const secretEvent = sanitizeValidationEvent({
     type: 'tool_result',
     toolName: 'get_route',
@@ -52,7 +51,7 @@ test('validation snapshot exposes fresh-state and shared route contract summarie
     ],
     selectedPlace: { id: 'tao-dan-park', name: 'Công viên Tao Đàn', type: 'park', district: 'Quận 1', lat: 10.7757, lng: 106.6925, tags: ['cây xanh', 'đi bộ'], description_vi: 'Công viên trung tâm.' },
     routes: [firstRoute],
-    routeCandidates: [firstRoute, secondRoute],
+    routeCandidates: [firstRoute],
     weather: { temp: 28, aqi: 42, uv_index: 3, source: 'mock' },
     userMemory: 'likes shade',
     userPins: [{ id: 'pin-1', label: 'private note' }],
@@ -61,12 +60,12 @@ test('validation snapshot exposes fresh-state and shared route contract summarie
 
   assert.deepEqual(snapshot.userLocation, { lat: 10.7769, lng: 106.7009 });
   assert.deepEqual(snapshot.mapCenter, [106.7009, 10.7769]);
-  assert.equal(snapshot.state.routeCandidateCount, 2);
+  assert.equal(snapshot.state.routeCandidateCount, 1);
   assert.equal(snapshot.state.memoryPresent, true);
   assert.equal(snapshot.state.pinCount, 1);
   assert.deepEqual(snapshot.routes[0].missingKeys, []);
   assert.equal(snapshot.routes[0].requiredKeys.length, 15);
-  assert.deepEqual(snapshot.routeCandidates.map((route) => route.mode), ['cool-candidate', 'cool-candidate']);
+  assert.deepEqual(snapshot.routeCandidates.map((route) => route.mode), ['cool-candidate']);
   assert.equal(snapshot.validationEvents[0].error.includes('super-secret'), false);
 
   const serialized = JSON.stringify(snapshot);

@@ -113,6 +113,17 @@ test('Agent search_places callback does not select, fly, or route before confirm
   assert.match(searchPlacesCallback, /return \{ \.\.\.result, places: categoryPlaces \}/);
 });
 
+test('route UI is a single estimated-cool card without fastest chooser copy', () => {
+  const appSource = read('App.jsx');
+  const routePanel = appSource.match(/route-candidates-panel[\s\S]*?<AgentChat/)?.[0] || '';
+
+  assert.match(appSource, /DEFAULT_DEMO_DESTINATION/);
+  assert.match(appSource, /defaultDestinationPlace/);
+  assert.match(appSource, /candidateMode === 'cool' \? nextRoutes\.slice\(0, 1\)/);
+  assert.doesNotMatch(routePanel, /Chọn tuyến đường|Tuyến nhanh nhất|Gợi ý tuyến nhanh|fastest/i);
+  assert.match(routePanel, /Tuyến mát ước tính/);
+});
+
 test('visible app chrome uses undecided generic naming only', () => {
   const appChrome = [
     read('../index.html'),
