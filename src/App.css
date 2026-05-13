@@ -71,6 +71,30 @@ button, input, textarea, select { font: inherit; }
   background: rgba(5, 150, 105, 0.42);
 }
 
+.location-chip.ghost {
+  border-color: rgba(125, 211, 252, 0.28);
+  color: #bfdbfe;
+  background: rgba(15, 23, 42, 0.52);
+}
+
+.location-chip.go {
+  border-color: rgba(110, 231, 183, 0.58);
+  color: #ecfdf5;
+  background: linear-gradient(135deg, rgba(5, 150, 105, 0.88), rgba(20, 184, 166, 0.72));
+}
+
+.location-chip.danger {
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fee2e2;
+  background: rgba(127, 29, 29, 0.38);
+}
+
+.location-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+  filter: saturate(0.75);
+}
+
 .location-status,
 .location-error {
   max-width: 220px;
@@ -89,22 +113,21 @@ button, input, textarea, select { font: inherit; }
 .route-candidates-panel {
   position: fixed;
   z-index: 11;
-  left: calc(50% - 32px);
+  left: 96px;
   bottom: 18px;
-  width: min(600px, calc(100vw - 28px));
-  transform: translateX(-50%);
-  padding: 10px;
-  border: 1px solid rgba(52, 211, 153, 0.28);
-  border-radius: 22px;
+  width: min(360px, calc(100vw - 476px));
+  padding: 8px;
+  border: 1px solid rgba(52, 211, 153, 0.24);
+  border-radius: 18px;
   background: rgba(15, 23, 42, 0.82);
   backdrop-filter: blur(14px);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .route-candidates-title {
-  margin: 0 0 8px;
+  margin: 0 0 5px;
   color: #a7f3d0;
-  font-size: 0.78rem;
+  font-size: 0.68rem;
   font-weight: 900;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -112,17 +135,19 @@ button, input, textarea, select { font: inherit; }
 
 .route-candidates-list {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: 1fr;
+  gap: 6px;
 }
 
 .route-candidate-card {
-  display: grid;
-  gap: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   min-width: 0;
-  padding: 10px 11px;
+  padding: 8px 10px;
   border: 1px solid rgba(148, 163, 184, 0.24);
-  border-radius: 16px;
+  border-radius: 14px;
   color: #e2e8f0;
   text-align: left;
   background: linear-gradient(145deg, rgba(6, 78, 59, 0.24), rgba(15, 23, 42, 0.76));
@@ -139,28 +164,22 @@ button, input, textarea, select { font: inherit; }
 
 .route-candidate-name {
   color: #f8fafc;
-  font-size: 0.94rem;
+  font-size: 0.86rem;
   font-weight: 900;
+  white-space: nowrap;
 }
 
 .route-candidate-meta {
   color: #cbd5e1;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 700;
+  text-align: right;
 }
 
 @media (min-width: 761px) and (max-width: 1320px) {
   .route-candidates-panel {
-    left: auto;
-    right: 402px;
-    width: min(560px, calc(100vw - 426px));
-    transform: none;
-  }
-}
-
-@media (max-width: 900px) {
-  .route-candidates-list {
-    grid-template-columns: 1fr;
+    left: 84px;
+    width: min(340px, calc(100vw - 476px));
   }
 }
 
@@ -181,11 +200,20 @@ button, input, textarea, select { font: inherit; }
   }
 
   .route-candidates-panel {
-    left: 50%;
+    left: 10px;
     right: auto;
-    bottom: min(468px, calc(100vh - 188px));
-    width: min(360px, calc(100vw - 20px));
-    transform: translateX(-50%);
+    bottom: 84px;
+    width: min(340px, calc(100vw - 20px));
+  }
+
+  .route-candidate-card {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .route-candidate-meta {
+    text-align: left;
   }
 }
 

@@ -211,6 +211,7 @@ function Map({
   const endpointModeRef = useRef(endpointMode)
   const onMapEndpointSelectRef = useRef(onMapEndpointSelect)
   const flyToLocationRef = useRef(flyToLocation)
+  const pointerGestureRef = useRef({ moved: false, start: null, lastGestureEnd: 0 })
   const geoJsonRef = useRef(toGeoJson(stations))
   const userLocationGeoJsonRef = useRef(toUserLocationGeoJson(userLocation))
   const userPinsGeoJsonRef = useRef(toUserPinsGeoJson(userPins))
@@ -551,11 +552,52 @@ function Map({
         if (id !== undefined) onRemovePinRef.current?.(Number(id))
       })
 
+      const recordPointerStart = (point) => {
+        pointerGestureRef.current = {
+          ...pointerGestureRef.current,
+          moved: false,
+          start: point ? { x: point.x, y: point.y } : null,
+        }
+      }
+
+      const recordPointerMove = (point) => {
+        const start = pointerGestureRef.current.start
+        if (!start || !point) return
+        const dx = Math.abs(point.x - start.x)
+        const dy = Math.abs(point.y - start.y)
+        if (dx > 8 || dy > 8) pointerGestureRef.current.moved = true
+      }
+
+      const recordGestureEnd = () => {
+        pointerGestureRef.current = {
+          ...pointerGestureRef.current,
+          moved: true,
+          start: null,
+          lastGestureEnd: performance.now(),
+        }
+      }
+
+      map.on('mousedown', (event) => recordPointerStart(event.point))
+      map.on('touchstart', (event) => recordPointerStart(event.point))
+      map.on('mousemove', (event) => recordPointerMove(event.point))
+      map.on('touchmove', (event) => recordPointerMove(event.point))
+      map.on('dragstart', () => { pointerGestureRef.current.moved = true })
+      map.on('zoomstart', () => { pointerGestureRef.current.moved = true })
+      map.on('dragend', recordGestureEnd)
+      map.on('zoomend', recordGestureEnd)
+
       map.on('click', (event) => {
+        const role = endpointModeRef.current
+        if (!role) return
+        const gesture = pointerGestureRef.current
+        const justMoved = gesture.moved || performance.now() - gesture.lastGestureEnd < 180
+        pointerGestureRef.current = { moved: false, start: null, lastGestureEnd: gesture.lastGestureEnd }
+        if (justMoved) return
         const features = map.queryRenderedFeatures(event.point, { layers: ['station-circles', 'user-pins', 'place-dots'] })
         if (features.length) return
         onSelectStationRef.current(null)
-        onMapEndpointSelectRef.current?.(event.lngLat, endpointModeRef.current)
+        const selected = onMapEndpointSelectRef.current?.(event.lngLat, role)
+        if (selected) endpointModeRef.current = null
       })
 
       let startTime = performance.now()

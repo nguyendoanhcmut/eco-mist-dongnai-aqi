@@ -14,6 +14,7 @@ import { DEFAULT_DEMO_DESTINATION, DEFAULT_DEMO_ORIGIN, HCM_CENTER, USER_LOCATIO
 import { normalizeRoutePreference, normalizeRouteToolArgs } from './services/routeContract.js'
 import { createPlacePopupSelection, createSearchPlace } from './services/placePopupFlow.js'
 import { startGpsWatch } from './services/gpsLocation.js'
+import { canPlanJourney } from './services/manualJourneyState.js'
 import {
   createGpsPlace,
   createManualPlace,
@@ -157,7 +158,7 @@ function App() {
   const [gpsStatus, setGpsStatus] = useState('idle')
   const [gpsError, setGpsError] = useState(null)
   const gpsWatcherRef = useRef(null)
-  const [endpointMode, setEndpointMode] = useState('destination')
+  const [endpointMode, setEndpointMode] = useState(null)
   const activeOrigin = useMemo(() => resolveActiveOrigin({
     gpsEnabled,
     gpsPlace,
@@ -262,6 +263,17 @@ function App() {
     return nextPins
   }, [])
 
+  const resetRouteRefs = useCallback(() => {
+    lastRoutedEndpointRef.current = null
+    endpointRouteRefreshKeyRef.current = ''
+  }, [])
+
+  const clearRouteState = useCallback(() => {
+    setRoutes([])
+    setRouteCandidates([])
+    resetRouteRefs()
+  }, [resetRouteRefs])
+
   const addPin = useCallback((pin) => {
     setUserPins((currentPins) => savePins([...currentPins, pin]))
   }, [savePins])
@@ -277,7 +289,13 @@ function App() {
     return normalized
   }, [])
 
+  const forgetRegistryPlace = useCallback((place) => {
+    if (!place?.id) return
+    setPlaceRegistry((currentRegistry) => currentRegistry.filter((item) => item.id !== place.id))
+  }, [])
+
   const applyManualEndpoint = useCallback((lngLat, role = endpointMode) => {
+    if (!role) return null
     const manualPlace = createManualPlace({
       lat: lngLat?.lat,
       lng: lngLat?.lng,
@@ -285,23 +303,65 @@ function App() {
     })
     if (!manualPlace) return null
     rememberRegistryPlace(manualPlace)
+    clearRouteState()
     setSelectedStationId(null)
     setFlyToLocation({ lat: manualPlace.lat, lng: manualPlace.lng, zoom: 14, id: manualPlace.id })
     if (manualPlace.role === 'origin') {
+      if (manualOrigin?.source === 'manual') forgetRegistryPlace(manualOrigin)
       setManualOrigin(manualPlace)
       setGpsEnabled(false)
       setGpsStatus('manual')
     } else {
+      if (manualDestination?.source === 'manual') forgetRegistryPlace(manualDestination)
       setManualDestination(manualPlace)
       setSelectedPlace(manualPlace)
     }
+    setEndpointMode(null)
     recordValidationEvent({
       type: 'manual_endpoint_selected',
       role: manualPlace.role,
       place: manualPlace,
+      routeCount: 0,
     })
     return manualPlace
-  }, [endpointMode, recordValidationEvent, rememberRegistryPlace])
+  }, [clearRouteState, endpointMode, forgetRegistryPlace, manualDestination, manualOrigin, recordValidationEvent, rememberRegistryPlace])
+
+  const removeManualEndpoint = useCallback((role = 'destination') => {
+    const normalizedRole = role === 'origin' ? 'origin' : 'destination'
+    const target = normalizedRole === 'origin' ? manualOrigin : manualDestination
+    if (!target) return
+    clearRouteState()
+    if (target.source === 'manual') forgetRegistryPlace(target)
+    if (normalizedRole === 'origin') {
+      setManualOrigin(null)
+      if (gpsEnabled && gpsPlace) setGpsStatus('active')
+      else setGpsStatus('idle')
+    } else {
+      setManualDestination(null)
+      if (selectedPlace?.id === target.id) setSelectedPlace(null)
+    }
+    setEndpointMode(null)
+    recordValidationEvent({
+      type: 'manual_endpoint_removed',
+      role: normalizedRole,
+      place: target,
+      routeCount: 0,
+    })
+  }, [clearRouteState, forgetRegistryPlace, gpsEnabled, gpsPlace, manualDestination, manualOrigin, recordValidationEvent, selectedPlace])
+
+  const clearCurrentJourney = useCallback(() => {
+    clearRouteState()
+    ;[manualOrigin, manualDestination].forEach((place) => {
+      if (place?.source === 'manual') forgetRegistryPlace(place)
+    })
+    setManualOrigin(null)
+    setManualDestination(null)
+    setSelectedPlace(null)
+    setSelectedStationId(null)
+    setEndpointMode(null)
+    setFlyToLocation(null)
+    recordValidationEvent({ type: 'journey_cleared', routeCount: 0 })
+  }, [clearRouteState, forgetRegistryPlace, manualDestination, manualOrigin, recordValidationEvent])
 
   const enableGpsOrigin = useCallback(() => {
     // Không gọi GPS nếu bạn chưa bật: watchPosition starts only from this explicit action.
@@ -466,37 +526,24 @@ function App() {
     setRoutes([candidate])
   }, [])
 
-  useEffect(() => {
-    if (!activeOrigin || !activeDestination) return
-    const key = `${activeOrigin.lat},${activeOrigin.lng}->${activeDestination.lat},${activeDestination.lng}`
-    if (endpointRouteRefreshKeyRef.current === key) return
-
-    const lastEndpoint = lastRoutedEndpointRef.current
-    const destinationMatchesLastRoute = lastEndpoint && sameRoutePoint(activeDestination, {
-      lat: lastEndpoint.toLat,
-      lng: lastEndpoint.toLng,
-    })
-    const originChangedForActiveRoute = destinationMatchesLastRoute && !sameRoutePoint(activeOrigin, {
-      lat: lastEndpoint.fromLat,
-      lng: lastEndpoint.fromLng,
-    })
-    const isDefaultDemoDestination = activeDestination.id === DEFAULT_DEMO_DESTINATION.id && activeDestination.source === 'default'
-    const isManualDestination = activeDestination.source === 'manual'
-
-    if (!isDefaultDemoDestination && !isManualDestination && !originChangedForActiveRoute) return
-
-    endpointRouteRefreshKeyRef.current = key
-    setRoutes([])
-    setRouteCandidates([])
-    runRouteCalculation({
+  const handleManualJourneyGo = useCallback(async () => {
+    if (!canPlanJourney(activeOrigin, activeDestination)) return []
+    const result = await runRouteCalculation({
       toLat: activeDestination.lat,
       toLng: activeDestination.lng,
       fromLat: activeOrigin.lat,
       fromLng: activeOrigin.lng,
       preference: 'coolest',
       candidateMode: 'cool',
-    }).catch(() => {})
-  }, [activeDestination, activeOrigin, runRouteCalculation])
+    })
+    recordValidationEvent({
+      type: 'manual_journey_go',
+      origin: activeOrigin,
+      destination: activeDestination,
+      routeCount: result.stale ? 0 : result.routes.length,
+    })
+    return result.stale ? [] : result.routes
+  }, [activeDestination, activeOrigin, recordValidationEvent, runRouteCalculation])
 
   const navigateMap = useCallback(async ({ placeName, lat, lng, preference } = {}) => {
     const match = findRouteablePlace({
@@ -700,15 +747,30 @@ function App() {
       resetTransientState() {
         setSelectedStationId(null)
         setSelectedPlace(null)
+        setManualOrigin(null)
         setManualDestination(null)
+        setEndpointMode(null)
         setRoutes([])
         setRouteCandidates([])
+        resetRouteRefs()
         setFlyToLocation(null)
         return { ok: true }
+      },
+      clearCurrentJourney() {
+        clearCurrentJourney()
+        return { ok: true }
+      },
+      removeManualEndpoint(role = 'destination') {
+        removeManualEndpoint(role)
+        return { ok: true, role }
       },
       selectManualEndpoint(lat, lng, role = endpointMode) {
         const place = applyManualEndpoint({ lat, lng }, role)
         return { ok: Boolean(place), place: summarizePlace(place) }
+      },
+      async routeManualJourney() {
+        const nextRoutes = await handleManualJourneyGo()
+        return { ok: nextRoutes.length > 0, routes: nextRoutes.map(summarizeValidationRoute) }
       },
       getPlaceRegistry() {
         return placeRegistry.map(summarizePlace)
@@ -726,7 +788,11 @@ function App() {
     handleRouteToPlace,
     handleSelectPlace,
     handleSelectRouteCandidate,
+    handleManualJourneyGo,
     applyManualEndpoint,
+    clearCurrentJourney,
+    removeManualEndpoint,
+    resetRouteRefs,
     places,
     placeRegistry,
     visiblePlaces,
@@ -742,6 +808,14 @@ function App() {
     userPins,
     weather,
   ])
+
+  const isJourneyDirty = Boolean(manualOrigin || manualDestination || selectedPlace || routes.length || routeCandidates.length || endpointMode)
+  const canRouteJourney = canPlanJourney(activeOrigin, activeDestination)
+  const selectionStatus = endpointMode === 'origin'
+    ? 'Đang chọn điểm đi: chạm bản đồ một lần để đặt'
+    : endpointMode === 'destination'
+      ? 'Đang chọn điểm đến: chạm bản đồ một lần để đặt'
+      : `Đi từ: ${activeOrigin?.name || 'điểm mặc định'}`
 
   return (
     <div className="app-shell">
@@ -780,8 +854,43 @@ function App() {
         >
           Chọn điểm đến
         </button>
+        {endpointMode && (
+          <button
+            className="location-chip ghost"
+            type="button"
+            onClick={() => setEndpointMode(null)}
+          >
+            Hủy chọn
+          </button>
+        )}
+        {manualOrigin && (
+          <button className="location-chip ghost" type="button" onClick={() => removeManualEndpoint('origin')}>
+            Xóa điểm đi
+          </button>
+        )}
+        {manualDestination && (
+          <button className="location-chip ghost" type="button" onClick={() => removeManualEndpoint('destination')}>
+            Xóa điểm đến
+          </button>
+        )}
+        <button
+          className="location-chip go"
+          type="button"
+          onClick={handleManualJourneyGo}
+          disabled={!canRouteJourney}
+        >
+          Đi tới
+        </button>
+        <button
+          className="location-chip danger"
+          type="button"
+          onClick={clearCurrentJourney}
+          disabled={!isJourneyDirty}
+        >
+          Xóa hành trình hiện tại
+        </button>
         <span className="location-status" aria-live="polite">
-          {gpsStatus === 'error' ? `GPS lỗi, dùng ${activeOrigin?.name || 'điểm mặc định'}` : `Đi từ: ${activeOrigin?.name || 'điểm mặc định'}`}
+          {gpsStatus === 'error' ? `GPS lỗi, dùng ${activeOrigin?.name || 'điểm mặc định'}` : selectionStatus}
         </span>
         {gpsError && <span className="location-error">{gpsError}</span>}
       </section>

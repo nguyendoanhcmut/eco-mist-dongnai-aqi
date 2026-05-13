@@ -115,6 +115,7 @@ test('Agent search_places callback does not select, fly, or route before confirm
 
 test('route UI is a single estimated-cool card without fastest chooser copy', () => {
   const appSource = read('App.jsx');
+  const appCss = read('App.css');
   const routePanel = appSource.match(/route-candidates-panel[\s\S]*?<AgentChat/)?.[0] || '';
 
   assert.match(appSource, /DEFAULT_DEMO_DESTINATION/);
@@ -122,6 +123,42 @@ test('route UI is a single estimated-cool card without fastest chooser copy', ()
   assert.match(appSource, /candidateMode === 'cool' \? nextRoutes\.slice\(0, 1\)/);
   assert.doesNotMatch(routePanel, /Chọn tuyến đường|Tuyến nhanh nhất|Gợi ý tuyến nhanh|fastest/i);
   assert.match(routePanel, /Tuyến mát ước tính/);
+  assert.match(cssBlock(appCss, '.route-candidates-panel'), /width:\s*min\(360px/);
+  assert.match(cssBlock(appCss, '.route-candidate-card'), /display:\s*flex/);
+  assert.doesNotMatch(cssBlock(appCss, '.route-candidates-list'), /repeat\(2/);
+});
+
+test('manual journey controls expose explicit go, reset, delete, and cancel without automatic endpoint routing', () => {
+  const appSource = read('App.jsx');
+  const mapSource = read('components/Map.jsx');
+
+  assert.match(appSource, /Xóa điểm đi/);
+  assert.match(appSource, /Xóa điểm đến/);
+  assert.match(appSource, /Xóa hành trình hiện tại/);
+  assert.match(appSource, /Hủy chọn/);
+  assert.match(appSource, /handleManualJourneyGo/);
+  assert.match(appSource, /manual_journey_go/);
+  assert.match(appSource, /useState\(null\)/);
+  assert.match(appSource, /clearRouteState\(\)/);
+  assert.match(mapSource, /if \(!role\) return/);
+  assert.match(mapSource, /endpointModeRef\.current = null/);
+
+  const routeRefreshEffect = appSource.match(/useEffect\(\(\) => \{[\s\S]*?runRouteCalculation[\s\S]*?\}, \[activeDestination, activeOrigin, runRouteCalculation\]\)/);
+  assert.equal(routeRefreshEffect, null);
+});
+
+test('mobile manual selection guards distinguish deliberate taps from drag and zoom gestures', () => {
+  const mapSource = read('components/Map.jsx');
+  const appSource = read('App.jsx');
+
+  assert.match(mapSource, /pointerGestureRef/);
+  assert.match(mapSource, /dragstart/);
+  assert.match(mapSource, /zoomstart/);
+  assert.match(mapSource, /lastGestureEnd/);
+  assert.match(mapSource, /performance\.now\(\) - gesture\.lastGestureEnd < 180/);
+  assert.match(appSource, /setEndpointMode\(null\)/);
+  assert.match(appSource, /Đang chọn điểm đi/);
+  assert.match(appSource, /Đang chọn điểm đến/);
 });
 
 test('visible app chrome uses undecided generic naming only', () => {

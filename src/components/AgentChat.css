@@ -274,6 +274,7 @@
     right: 10px;
     bottom: 10px;
     width: min(340px, calc(100vw - 20px));
+    max-height: min(420px, 58vh);
   }
 
   .agent-chat-header {
@@ -287,6 +288,11 @@
   }
 
   .agent-chat-log {
-    height: min(260px, calc(100vh - 228px));
+    height: min(210px, calc(58vh - 128px));
+  }
+
+  .agent-chat.collapsed {
+    width: min(170px, calc(100vw - 20px));
+    max-height: 52px;
   }
 }
