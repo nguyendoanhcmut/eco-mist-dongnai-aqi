@@ -80,13 +80,37 @@ test('mobile chrome is compact and Agent chat can collapse while preserving the 
   const agentSource = read('components/AgentChat.jsx');
   const agentCss = read('components/AgentChat.css');
 
-  assert.match(appCss, /@media \(max-width:\s*640px\)[\s\S]*--top-chrome-height:\s*86px/);
+  assert.match(appCss, /@media \(max-width:\s*640px\)[\s\S]*--top-chrome-height:\s*76px/);
   assert.match(agentSource, /isCollapsed/);
   assert.match(agentSource, /aria-expanded=\{!isCollapsed\}/);
   assert.match(agentSource, /agent-collapse-toggle/);
   assert.match(agentCss, /\.agent-chat\.collapsed/);
   assert.match(agentCss, /\.agent-chat\.collapsed\s+\.agent-chat-log/);
   assert.doesNotMatch(agentSource, /isCollapsed\s*&&\s*null/);
+});
+
+test('Agent chat has a small launcher and bounded mobile bottom sheet affordances', () => {
+  const agentSource = read('components/AgentChat.jsx');
+  const agentCss = read('components/AgentChat.css');
+  const appCss = read('App.css');
+  const searchCss = read('components/SearchBar.css');
+  const dashboardCss = read('components/Dashboard.css');
+
+  assert.match(agentSource, /data-chat-state=\{chatState\}/);
+  assert.match(agentSource, /data-pending=\{isLoading \? 'true' : 'false'\}/);
+  assert.match(agentSource, /aria-label=\{isCollapsed \? 'Mở Agent' : 'Thu gọn Agent'\}/);
+  assert.match(agentSource, /title=\{isCollapsed \? 'Mở Agent' : 'Thu gọn Agent'\}/);
+  assert.match(agentSource, /\{isCollapsed \? 'Mở chat' : 'Thu gọn'\}/);
+
+  assert.match(agentCss, /@media \(max-width:\s*760px\)[\s\S]*\.agent-chat:not\(\.collapsed\)[\s\S]*max-height:\s*min\(430px,\s*62dvh\)/);
+  assert.match(agentCss, /\.agent-chat:not\(\.collapsed\)::before[\s\S]*width:\s*38px[\s\S]*border-radius:\s*999px/);
+  assert.match(agentCss, /@media \(max-width:\s*760px\)[\s\S]*\.agent-chat-log[\s\S]*overflow-y:\s*auto[\s\S]*overscroll-behavior:\s*contain/);
+  assert.match(agentCss, /@media \(max-width:\s*760px\)[\s\S]*\.agent-chat\.collapsed[\s\S]*width:\s*min\(148px,\s*calc\(100vw - 20px\)\)[\s\S]*height:\s*46px/);
+  assert.match(agentCss, /\.agent-chat\.collapsed\s+\.token-pill[\s\S]*display:\s*none/);
+
+  assert.match(searchCss, /@media \(max-width:\s*640px\)[\s\S]*width:\s*calc\(58vw - 18px\)/);
+  assert.match(dashboardCss, /@media \(max-width:\s*640px\)[\s\S]*top:\s*8px[\s\S]*width:\s*min\(42vw,\s*156px\)/);
+  assert.match(appCss, /@media \(max-width:\s*640px\)[\s\S]*\.location-controls[\s\S]*top:\s*52px/);
 });
 
 test('mobile shell exposes GPS and manual origin-destination controls without auto-starting watchPosition', () => {

@@ -152,3 +152,38 @@
     font-size: 0.7rem;
   }
 }
+
+@media (max-width: 640px) {
+  .dashboard {
+    top: 8px;
+    right: 8px;
+    width: min(42vw, 156px);
+    min-height: 40px;
+    padding: 3px 7px;
+    gap: 4px;
+  }
+
+  .dashboard-status-strip {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 3px;
+  }
+
+  .aqi-badge,
+  .temperature-chip {
+    min-height: 18px;
+    padding: 0 5px;
+    font-size: 0.6rem;
+  }
+
+  .clock {
+    width: 100%;
+    font-size: 0.6rem;
+    line-height: 1;
+    text-align: right;
+  }
+
+  .theme-toggle {
+    font-size: 0.62rem;
+  }
+}

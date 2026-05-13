@@ -67,6 +67,7 @@ function AgentChat({ appContext, toolCallbacks }) {
   const [thinkingPhrase, setThinkingPhrase] = useState(THINKING_PHRASES[0])
   const personaMode = 'chill'
   const autoGreeting = getAutoGreeting()
+  const chatState = isCollapsed ? 'collapsed' : 'expanded'
   const wasLoadingRef = useRef(false)
   const scrollRef = useRef(null)
   const bottomRef = useRef(null)
@@ -118,7 +119,12 @@ function AgentChat({ appContext, toolCallbacks }) {
   }
 
   return (
-    <aside className={`agent-chat chill-mode${isCollapsed ? ' collapsed' : ''}`} aria-label="Agent">
+    <aside
+      className={`agent-chat chill-mode${isCollapsed ? ' collapsed' : ''}`}
+      aria-label="Agent"
+      data-chat-state={chatState}
+      data-pending={isLoading ? 'true' : 'false'}
+    >
       <header className="agent-chat-header">
         <div className="agent-title">
           <strong>Agent</strong>
@@ -127,10 +133,12 @@ function AgentChat({ appContext, toolCallbacks }) {
         <button
           className="agent-collapse-toggle"
           type="button"
+          aria-label={isCollapsed ? 'Mở Agent' : 'Thu gọn Agent'}
           aria-expanded={!isCollapsed}
+          title={isCollapsed ? 'Mở Agent' : 'Thu gọn Agent'}
           onClick={() => setIsCollapsed((current) => !current)}
         >
-          {isCollapsed ? 'Mở' : 'Thu'}
+          {isCollapsed ? 'Mở chat' : 'Thu gọn'}
         </button>
       </header>
 

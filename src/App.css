@@ -219,6 +219,19 @@ button, input, textarea, select { font: inherit; }
 
 @media (max-width: 640px) {
   :root {
-    --top-chrome-height: 86px;
+    --top-chrome-height: 76px;
+  }
+
+  .location-controls {
+    top: 52px;
+    width: min(54vw, 208px);
+    padding: 3px;
+    gap: 5px;
+  }
+
+  .location-chip {
+    min-height: 26px;
+    padding: 0 8px;
+    font-size: 0.68rem;
   }
 }

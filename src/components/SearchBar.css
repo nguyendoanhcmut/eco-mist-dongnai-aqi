@@ -117,3 +117,24 @@
     width: calc(100vw - 20px);
   }
 }
+
+@media (max-width: 640px) {
+  .search-bar {
+    top: 6px;
+    left: 8px;
+    width: calc(58vw - 18px);
+  }
+
+  .search-input-wrap {
+    min-height: 40px;
+    padding: 0 10px;
+  }
+
+  .search-icon {
+    font-size: 1rem;
+  }
+
+  .search-input-wrap input {
+    font-size: 0.86rem;
+  }
+}
