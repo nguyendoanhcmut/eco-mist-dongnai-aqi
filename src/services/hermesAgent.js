@@ -1,6 +1,7 @@
 import { API_CONFIG } from '../config.js';
 import { PROMPT_CHILL, PROMPT_MATDAY } from '../airdebtData.js';
 import { normalizeRouteText, normalizeRouteToolArgs } from './routeContract.js';
+import { resolveCuratedAlias, resolveCuratedRouteAliases } from './curatedPlaceResolver.js';
 
 const MEMORY_KEY = 'mapmat_memory';
 const MAX_TOOL_ROUNDS = 3;
@@ -41,6 +42,10 @@ export const AGENT_TOOLS = [
         type: 'object',
         properties: {
           placeName: { type: 'string', description: 'Known place name to route to.' },
+          fromPlaceName: { type: 'string', description: 'Optional named route origin when the user explicitly says from a place.' },
+          originName: { type: 'string', description: 'Alias for a named route origin.' },
+          toPlaceName: { type: 'string', description: 'Optional named route destination.' },
+          destinationName: { type: 'string', description: 'Alias for a named route destination.' },
           fromLat: { type: 'number' },
           fromLng: { type: 'number' },
           toLat: { type: 'number' },
@@ -351,6 +356,8 @@ function placeMatchesRouteQuery(place = {}, normalizedMessage = '', destinationT
 function findPlaceMention(message = '', context = {}) {
   const normalized = normalizeSearchText(message);
   const destinationText = destinationTextFromRouteMessage(message);
+  const curatedMatch = resolveCuratedAlias(message);
+  if (curatedMatch) return curatedMatch;
   return routeableContextPlaces(context)
     .filter((place) => place?.name)
     .sort((first, second) => String(second.name).length - String(first.name).length)
@@ -408,8 +415,14 @@ function sameCoordinates(first = {}, second = {}) {
 
 function findRouteTargetFromArgs(args = {}, context = {}) {
   const routeablePlaces = routeableContextPlaces(context);
-  if (args.placeName) {
-    const match = findPlaceMention(String(args.placeName), { ...context, places: routeablePlaces });
+  const targetName = args.toPlaceName || args.destinationName || args.placeName;
+  if (targetName) {
+    const routeAliases = resolveCuratedRouteAliases(String(targetName));
+    if (routeAliases.destination) return routeAliases.destination;
+    const curatedTarget = resolveCuratedAlias(String(targetName), { role: 'destination' });
+    if (curatedTarget) return curatedTarget;
+
+    const match = findPlaceMention(String(targetName), { ...context, places: routeablePlaces });
     if (match) return match;
   }
 
@@ -429,13 +442,27 @@ function enrichRouteToolArgs(toolName, rawArgs = {}, context = {}) {
   if (!rawArgs.preference && !rawArgs.priority && !rawArgs.mode) nextArgs.preference = 'coolest';
 
   if (toolName === 'get_route') {
+    const routeAliasText = [
+      rawArgs.placeName,
+      rawArgs.toPlaceName,
+      rawArgs.destinationName,
+      rawArgs.fromPlaceName,
+      rawArgs.originName,
+    ].filter(Boolean).join(' ');
+    const routeAliases = resolveCuratedRouteAliases(routeAliasText);
+    const explicitOrigin = routeAliases.origin
+      || resolveCuratedAlias(rawArgs.fromPlaceName || rawArgs.originName || '', { role: 'origin' });
     const target = findRouteTargetFromArgs(nextArgs, context);
     if (target) {
       nextArgs.placeName = target.name;
       nextArgs.toLat = target.lat;
       nextArgs.toLng = target.lng;
     }
-    if (isFiniteCoordinatePair(userLocation.lat, userLocation.lng)) {
+    if (explicitOrigin) {
+      nextArgs.fromLat = explicitOrigin.lat;
+      nextArgs.fromLng = explicitOrigin.lng;
+      nextArgs.fromPlaceName = explicitOrigin.name;
+    } else if (isFiniteCoordinatePair(userLocation.lat, userLocation.lng)) {
       nextArgs.fromLat = userLocation.lat;
       nextArgs.fromLng = userLocation.lng;
     }

@@ -47,6 +47,37 @@ test('search result selection creates a description-first place popup destinatio
   assert.equal(Object.hasOwn(selection, 'routes'), false);
 });
 
+test('curated alias search selection preserves exact HCMUT endpoint before popup routing', () => {
+  const searchPlace = createSearchPlace({
+    id: 'dh-bach-khoa-ly-thuong-kiet',
+    name: 'ĐH Bách Khoa TP.HCM cơ sở Lý Thường Kiệt',
+    lat: 10.7724,
+    lng: 106.6578,
+    source: 'curated',
+    raw: {
+      id: 'dh-bach-khoa-ly-thuong-kiet',
+      name: 'ĐH Bách Khoa TP.HCM cơ sở Lý Thường Kiệt',
+      type: 'university',
+      district: 'Quận 10',
+      lat: 10.7724,
+      lng: 106.6578,
+      source: 'curated',
+      tags: ['đại học', 'hcmut', 'lý thường kiệt'],
+      description_vi: 'Điểm đến demo chính ở Quận 10.',
+    },
+  });
+
+  assert.equal(searchPlace.id, 'dh-bach-khoa-ly-thuong-kiet');
+  assert.equal(searchPlace.name, 'ĐH Bách Khoa TP.HCM cơ sở Lý Thường Kiệt');
+  assert.equal(searchPlace.type, 'university');
+  assert.equal(searchPlace.source, 'search');
+  assert.equal(searchPlace.role, 'destination');
+  assert.equal(searchPlace.lat, 10.7724);
+  assert.equal(searchPlace.lng, 106.6578);
+  assert.doesNotMatch(searchPlace.name, /Cục Gạch|Khoa học Tự nhiên/i);
+});
+
+
 test('invalid destination coordinates are ignored before popup or route handling', () => {
   assert.equal(createPlacePopupSelection({ id: 'bad', lat: 'nope', lng: 106.7 }), null);
   assert.equal(createSearchPlace({ id: 'bad', lat: 10.7, lng: null }), null);

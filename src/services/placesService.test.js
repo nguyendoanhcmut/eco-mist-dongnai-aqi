@@ -5,6 +5,11 @@ import {
   normalizePlaceCategory,
   searchPlaces,
 } from './placesService.js';
+import {
+  findCuratedAliasMatches,
+  resolveCuratedAlias,
+  resolveCuratedRouteAliases,
+} from './curatedPlaceResolver.js';
 
 function hasRestaurantFilter(query) {
   return /amenity"="restaurant/.test(query);
@@ -113,4 +118,47 @@ test('live OSM category results are augmented with matching curated metro and HC
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('curated aliases resolve Metro Thảo Điền and HCMUT before any broad OSM fallback', () => {
+  const metro = resolveCuratedAlias('Thao Dien Metro');
+  const hcmutFromVietnamese = resolveCuratedAlias('Đại học Bách Khoa');
+  const hcmutFromAbbreviation = resolveCuratedAlias('ĐH Bách Khoa');
+  const hcmutFromEnglish = resolveCuratedAlias('HCMUT');
+
+  assert.equal(metro?.id, 'ga-metro-thao-dien');
+  assert.equal(hcmutFromVietnamese?.id, 'dh-bach-khoa-ly-thuong-kiet');
+  assert.equal(hcmutFromAbbreviation?.id, 'dh-bach-khoa-ly-thuong-kiet');
+  assert.equal(hcmutFromEnglish?.id, 'dh-bach-khoa-ly-thuong-kiet');
+
+  const wrongPlaceNames = [
+    hcmutFromVietnamese?.name,
+    hcmutFromAbbreviation?.name,
+    hcmutFromEnglish?.name,
+  ].join('\n');
+  assert.doesNotMatch(wrongPlaceNames, /Cục Gạch|Khoa học Tự nhiên|restaurant|quán/i);
+});
+
+test('route aliases select exact curated endpoints for Metro Thảo Điền to Bách Khoa prompts', () => {
+  const cases = [
+    'từ Metro Thảo Điền tới Đại học Bách Khoa',
+    'directions from Thao Dien Metro to HCMUT',
+    'chỉ đường từ ga metro Thảo Điền đến ĐH Bách Khoa',
+  ];
+
+  for (const prompt of cases) {
+    const routeAliases = resolveCuratedRouteAliases(prompt);
+    assert.equal(routeAliases.origin?.id, 'ga-metro-thao-dien', prompt);
+    assert.equal(routeAliases.destination?.id, 'dh-bach-khoa-ly-thuong-kiet', prompt);
+    assert.equal(routeAliases.usedCuratedFastPath, true, prompt);
+  }
+});
+
+test('curated alias search returns HCMUT without contacting OSM or choosing wrong universities/restaurants', () => {
+  const matches = findCuratedAliasMatches('ĐH Bách Khoa');
+
+  assert.equal(matches[0]?.id, 'dh-bach-khoa-ly-thuong-kiet');
+  assert.equal(matches.some((place) => place.id === 'cuc-gach-quan'), false);
+  assert.equal(matches.some((place) => place.id === 'dh-khoa-hoc-tu-nhien-nguyen-van-cu'), false);
+  assert.equal(matches.some((place) => place.type === 'restaurant'), false);
 });

@@ -30,6 +30,19 @@ function getSearchDistrict(location = {}) {
 export function createSearchPlace(location, idFactory = () => Date.now()) {
   if (!location || !hasFiniteCoordinate(location.lat) || !hasFiniteCoordinate(location.lng)) return null;
 
+  const curatedPlace = location.source === 'curated' || location.raw?.source === 'curated'
+    ? (location.raw?.raw || location.raw || location)
+    : null;
+  if (curatedPlace?.id && curatedPlace?.name) {
+    return {
+      ...curatedPlace,
+      lat: Number(curatedPlace.lat),
+      lng: Number(curatedPlace.lng ?? curatedPlace.lon),
+      source: 'search',
+      role: 'destination',
+    };
+  }
+
   const label = location.name || location.label || 'Điểm đã tìm';
   return {
     id: `search-${location.id || idFactory()}`,

@@ -12,6 +12,7 @@ import { getWeather } from './services/weatherService.js'
 import { HCM_PLACES } from './data/hcmPlaces.js'
 import { DEFAULT_DEMO_DESTINATION, DEFAULT_DEMO_ORIGIN, HCM_CENTER, USER_LOCATION } from './config.js'
 import { normalizeRoutePreference, normalizeRouteToolArgs } from './services/routeContract.js'
+import { resolveCuratedAlias, resolveCuratedRouteAliases } from './services/curatedPlaceResolver.js'
 import { createPlacePopupSelection, createSearchPlace } from './services/placePopupFlow.js'
 import { startGpsWatch } from './services/gpsLocation.js'
 import { canPlanJourney } from './services/manualJourneyState.js'
@@ -107,6 +108,10 @@ function findRouteablePlace({ placeName, lat, lng, candidates = [] } = {}) {
   const routeablePlaces = uniqueRouteablePlaces(candidates)
   const normalizedName = normalizePlaceText(placeName || '')
   if (normalizedName) {
+    const routeAliases = resolveCuratedRouteAliases(placeName)
+    if (routeAliases.destination) return routeAliases.destination
+    const curatedMatch = resolveCuratedAlias(placeName)
+    if (curatedMatch) return curatedMatch
     const nameMatch = routeablePlaces.find((place) => placeAliases(place).some((alias) => (
       normalizedName.includes(alias)
       || alias.includes(normalizedName)
@@ -600,10 +605,18 @@ function App() {
     },
     async get_route(args = {}) {
       const routeArgs = normalizeRouteToolArgs(args)
+      const routeAliasText = [
+        args.placeName,
+        args.toPlaceName,
+        args.destinationName,
+        args.fromPlaceName,
+        args.originName,
+      ].filter(Boolean).join(' ')
+      const routeAliases = resolveCuratedRouteAliases(routeAliasText)
       const hasExplicitDestination = Boolean(routeArgs.placeName)
         || (Number.isFinite(Number(routeArgs.toLat)) && Number.isFinite(Number(routeArgs.toLng)))
       const target = findRouteablePlace({
-        placeName: routeArgs.placeName,
+        placeName: routeArgs.toPlaceName || routeArgs.destinationName || routeArgs.placeName,
         lat: routeArgs.toLat,
         lng: routeArgs.toLng,
         candidates: [
@@ -618,7 +631,10 @@ function App() {
       const toLng = target?.lng
       if (!Number.isFinite(Number(toLat)) || !Number.isFinite(Number(toLng))) return { ok: false, error: 'Chưa có điểm đến để tính đường.' }
       const preference = args.preference || args.priority || args.mode ? routeArgs.preference : 'coolest'
-      const origin = activeOrigin || userLocation
+      const origin = routeAliases.origin
+        || resolveCuratedAlias(args.fromPlaceName || args.originName || '', { role: 'origin' })
+        || activeOrigin
+        || userLocation
       const originLat = origin.lat
       const originLng = origin.lng
       const result = await runRouteCalculation({

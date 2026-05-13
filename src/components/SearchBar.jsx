@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { findCuratedAliasMatches } from '../services/curatedPlaceResolver.js'
 import './SearchBar.css'
 
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search'
 
 function formatResult(result) {
+  if (result.source === 'curated' || result.raw?.source === 'curated') return result.name || result.label
   const address = result.address || {}
   const parts = [
     result.name,
@@ -12,6 +14,19 @@ function formatResult(result) {
     address.city || address.state,
   ].filter(Boolean)
   return [...new Set(parts)].join(', ') || result.display_name
+}
+
+function curatedAliasResults(query) {
+  return findCuratedAliasMatches(query).slice(0, 5).map((place) => ({
+    place_id: place.id,
+    id: place.id,
+    name: place.name,
+    display_name: `${place.name}, ${place.district || 'TP.HCM'}`,
+    lat: place.lat,
+    lon: place.lng,
+    source: 'curated',
+    raw: { ...place, source: 'curated' },
+  }))
 }
 
 function SearchBar({ onSelectLocation }) {
@@ -27,6 +42,8 @@ function SearchBar({ onSelectLocation }) {
     if (trimmed.length < 2) {
       return undefined
     }
+
+    if (curatedAliasResults(trimmed).length > 0) return undefined
 
     const timeoutId = window.setTimeout(async () => {
       abortRef.current?.abort()
@@ -74,7 +91,18 @@ function SearchBar({ onSelectLocation }) {
       abortRef.current?.abort()
       setIsLoading(false)
       setResults([])
+      return
     }
+
+    const curatedResults = curatedAliasResults(nextQuery)
+    if (curatedResults.length > 0) {
+      abortRef.current?.abort()
+      setIsLoading(false)
+      setResults(curatedResults)
+      return
+    }
+
+    setResults([])
   }
 
   function selectResult(result) {
@@ -88,6 +116,7 @@ function SearchBar({ onSelectLocation }) {
       name: result.name || label,
       lat,
       lng,
+      source: result.source,
       raw: result,
     })
     setQuery(label)

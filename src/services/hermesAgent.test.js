@@ -509,6 +509,129 @@ test('get_route tool payload is enriched from active origin and routeable regist
   assert.equal(callbackArgs.preference, 'coolest');
 });
 
+test('get_route tool resolves Metro Thảo Điền to HCMUT route aliases without wrong fallback places', async () => {
+  let callbackArgs = null;
+
+  const result = await executeToolCall(
+    'get_route',
+    { placeName: 'directions from Thao Dien Metro to HCMUT' },
+    {
+      async get_route(args) {
+        callbackArgs = args;
+        return { routes: [routeFor(HCMUT_DESTINATION)], selectedPlace: HCMUT_DESTINATION, preference: args.preference };
+      },
+    },
+    {
+      activeOrigin: GPS_ORIGIN,
+      placeRegistry: [GPS_ORIGIN, RESTAURANT_RECOMMENDATION_PLACES[3], HCMUT_DESTINATION],
+      places: RESTAURANT_RECOMMENDATION_PLACES,
+      routes: [],
+    },
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(callbackArgs.placeName, HCMUT_DESTINATION.name);
+  assert.equal(callbackArgs.fromLat, 10.8012);
+  assert.equal(callbackArgs.fromLng, 106.7406);
+  assert.equal(callbackArgs.toLat, HCMUT_DESTINATION.lat);
+  assert.equal(callbackArgs.toLng, HCMUT_DESTINATION.lng);
+  assert.equal(callbackArgs.preference, 'coolest');
+  assert.doesNotMatch(callbackArgs.placeName, /Cục Gạch|Khoa học Tự nhiên/i);
+});
+
+test('get_route tool preserves active origin for destination-only Bách Khoa aliases', async () => {
+  let callbackArgs = null;
+
+  await executeToolCall(
+    'get_route',
+    { placeName: 'Đại học Bách Khoa' },
+    {
+      async get_route(args) {
+        callbackArgs = args;
+        return { routes: [routeFor(HCMUT_DESTINATION)], selectedPlace: HCMUT_DESTINATION, preference: args.preference };
+      },
+    },
+    {
+      activeOrigin: GPS_ORIGIN,
+      placeRegistry: [GPS_ORIGIN],
+      places: [RESTAURANT_RECOMMENDATION_PLACES[3]],
+      routes: [],
+    },
+  );
+
+  assert.equal(callbackArgs.placeName, HCMUT_DESTINATION.name);
+  assert.equal(callbackArgs.fromLat, GPS_ORIGIN.lat);
+  assert.equal(callbackArgs.fromLng, GPS_ORIGIN.lng);
+  assert.equal(callbackArgs.toLat, HCMUT_DESTINATION.lat);
+  assert.equal(callbackArgs.toLng, HCMUT_DESTINATION.lng);
+  assert.doesNotMatch(callbackArgs.placeName, /Cục Gạch|Khoa học Tự nhiên/i);
+});
+
+test('sendHermesMessage enriches HCMUT aliases before tool callback despite wrong context places', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  let callbackArgs = null;
+
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    requestCount += 1;
+    if (requestCount === 1) {
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{
+              id: 'call-route-wrong-context-hcmut',
+              type: 'function',
+              function: {
+                name: 'get_route',
+                arguments: JSON.stringify({ placeName: 'Đại học Bách Khoa', preference: 'coolest' }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'ĐH Bách Khoa Lý Thường Kiệt is now selected; one estimated cool route is on the map.',
+        },
+      }],
+    });
+  };
+
+  try {
+    const reply = await sendHermesMessage(
+      'directions to HCMUT',
+      [],
+      {
+        activeOrigin: GPS_ORIGIN,
+        placeRegistry: [GPS_ORIGIN],
+        places: [
+          RESTAURANT_RECOMMENDATION_PLACES[3],
+          { id: 'dh-khoa-hoc-tu-nhien-nguyen-van-cu', name: 'ĐH Khoa học Tự nhiên cơ sở Nguyễn Văn Cừ', type: 'university', lat: 10.7627, lng: 106.6824 },
+        ],
+        routes: [],
+      },
+      {
+        async get_route(args) {
+          callbackArgs = args;
+          return { routes: [routeFor(HCMUT_DESTINATION)], selectedPlace: HCMUT_DESTINATION, preference: args.preference };
+        },
+      },
+    );
+
+    assert.equal(requestCount, 2);
+    assert.equal(callbackArgs.placeName, HCMUT_DESTINATION.name);
+    assert.equal(callbackArgs.toLat, HCMUT_DESTINATION.lat);
+    assert.equal(callbackArgs.toLng, HCMUT_DESTINATION.lng);
+    assert.match(reply, /HCMUT|Bách Khoa|estimated cool route/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('Agent route tool schema allows contextual routing without forced preference prompting', () => {
   const getRouteTool = AGENT_TOOLS.find((tool) => tool.function?.name === 'get_route')?.function;
   const navigateTool = AGENT_TOOLS.find((tool) => tool.function?.name === 'navigate_map')?.function;
