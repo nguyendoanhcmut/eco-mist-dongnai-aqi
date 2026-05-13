@@ -5,7 +5,7 @@ import AgentChat from './components/AgentChat'
 import SearchBar from './components/SearchBar'
 import { fetchAqi } from './api/fetchAqi'
 import { stations } from './data/stations'
-import { searchPlaces } from './services/placesService.js'
+import { normalizePlaceCategory, searchPlaces } from './services/placesService.js'
 import { createLatestRouteRunner } from './services/latestRouteRunner.js'
 import { getAlternativeRoutes } from './services/routeService.js'
 import { getWeather } from './services/weatherService.js'
@@ -43,7 +43,10 @@ function mergeWithCuratedPlaces(nextPlaces = []) {
 }
 
 function mergeCategoryFallbackPlaces(category, nextPlaces = []) {
-  const mergedPlaces = HCM_PLACES.filter((place) => place.type === category)
+  const canonicalCategory = normalizePlaceCategory(category)
+  const mergedPlaces = canonicalCategory === 'generic'
+    ? []
+    : HCM_PLACES.filter((place) => place.type === canonicalCategory)
   nextPlaces.forEach((place) => {
     if (!mergedPlaces.some((item) => item.id === place.id)) mergedPlaces.push(place)
   })
