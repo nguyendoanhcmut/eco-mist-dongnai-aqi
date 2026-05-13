@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_DEMO_DESTINATION, DEFAULT_DEMO_ORIGIN, getUserLocation, HCM_CENTER, USER_LOCATION } from './config.js';
+import {
+  AGENT_CHAT_PROXY_PATH,
+  API_CONFIG,
+  DEFAULT_DEMO_DESTINATION,
+  DEFAULT_DEMO_ORIGIN,
+  getUserLocation,
+  HCM_CENTER,
+  resolveAgentChatEndpoint,
+  USER_LOCATION,
+} from './config.js';
 
 test('getUserLocation returns the default demo origin without passive browser geolocation', async () => {
   const originalNavigator = globalThis.navigator;
@@ -40,4 +49,21 @@ test('getUserLocation returns the default demo origin without passive browser ge
       value: originalNavigator,
     });
   }
+});
+
+test('Agent chat defaults to a same-origin path instead of browser localhost', () => {
+  assert.equal(AGENT_CHAT_PROXY_PATH, '/v1/chat/completions');
+  assert.equal(API_CONFIG.cliProxy, AGENT_CHAT_PROXY_PATH);
+  assert.equal(API_CONFIG.cliProxy.startsWith('/'), true);
+  assert.doesNotMatch(API_CONFIG.cliProxy, /127\.0\.0\.1:8317/);
+  assert.doesNotMatch(API_CONFIG.cliProxy, /^http:\/\/localhost:8317/);
+});
+
+test('Agent chat endpoint can be overridden with a browser-reachable Vite env value', () => {
+  assert.equal(resolveAgentChatEndpoint({}), AGENT_CHAT_PROXY_PATH);
+  assert.equal(
+    resolveAgentChatEndpoint({ VITE_AGENT_CHAT_ENDPOINT: 'https://demo-phone.example.test/agent/chat' }),
+    'https://demo-phone.example.test/agent/chat',
+  );
+  assert.equal(resolveAgentChatEndpoint({ VITE_AGENT_CHAT_ENDPOINT: '   ' }), AGENT_CHAT_PROXY_PATH);
 });
