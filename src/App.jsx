@@ -68,9 +68,64 @@ function sameRoutePoint(first = {}, second = {}) {
     && Math.abs(Number(first.lng) - Number(second.lng)) < 0.00001
 }
 
+function normalizePlaceText(value = '') {
+  return String(value)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+}
+
+function placeAliases(place = {}) {
+  return [
+    normalizePlaceText(place.name || ''),
+    normalizePlaceText(place.id || ''),
+    ...(Array.isArray(place.tags) ? place.tags.map((tag) => normalizePlaceText(tag)) : []),
+  ]
+    .map((alias) => alias.replace(/\b(?:tp hcm|tphcm|thanh pho ho chi minh|co so|ly thuong kiet)\b/g, ' ').replace(/\s+/g, ' ').trim())
+    .filter((alias, index, aliases) => alias && alias.length >= 3 && aliases.indexOf(alias) === index)
+}
+
+function uniqueRouteablePlaces(places = []) {
+  const seen = new Set()
+  const result = []
+  places.forEach((place) => {
+    if (!place?.name) return
+    const key = place.id || `${place.lat},${place.lng},${place.name}`
+    if (seen.has(key)) return
+    seen.add(key)
+    result.push(place)
+  })
+  return result
+}
+
+function findRouteablePlace({ placeName, lat, lng, candidates = [] } = {}) {
+  const routeablePlaces = uniqueRouteablePlaces(candidates)
+  const normalizedName = normalizePlaceText(placeName || '')
+  if (normalizedName) {
+    const nameMatch = routeablePlaces.find((place) => placeAliases(place).some((alias) => (
+      normalizedName.includes(alias)
+      || alias.includes(normalizedName)
+      || alias.startsWith(normalizedName)
+      || normalizedName.startsWith(alias)
+    )))
+    if (nameMatch) return nameMatch
+  }
+
+  if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
+    return routeablePlaces.find((place) => sameRoutePoint(place, { lat, lng })) || null
+  }
+
+  return null
+}
+
 function App() {
   const routeRunnerRef = useRef(createLatestRouteRunner())
   const validationEventsRef = useRef([])
+  const agentResolvedPlacesRef = useRef([])
   const lastRoutedEndpointRef = useRef(null)
   const endpointRouteRefreshKeyRef = useRef('')
   const [liveAqi, setLiveAqi] = useState({})
@@ -378,13 +433,18 @@ function App() {
     })
   }, [rememberRegistryPlace, savePins])
 
-  const drawRoutes = useCallback(async (place = selectedPlace, preference = 'fastest') => {
+  const drawRoutes = useCallback(async (place = selectedPlace, preference = 'coolest') => {
     const target = place || places[0]
     if (!target) return []
     const registryTarget = rememberRegistryPlace({ ...target, role: 'destination' }) || target
     setSelectedPlace(registryTarget)
     setManualDestination(registryTarget.source === 'manual' ? registryTarget : null)
-    const result = await runRouteCalculation({ toLat: registryTarget.lat, toLng: registryTarget.lng, preference })
+    const result = await runRouteCalculation({
+      toLat: registryTarget.lat,
+      toLng: registryTarget.lng,
+      preference,
+      candidateMode: 'cool',
+    })
     return result.stale ? [] : result.routes
   }, [places, rememberRegistryPlace, runRouteCalculation, selectedPlace])
 
@@ -439,29 +499,29 @@ function App() {
   }, [activeDestination, activeOrigin, runRouteCalculation])
 
   const navigateMap = useCallback(async ({ placeName, lat, lng, preference } = {}) => {
-    const normalized = placeName?.trim().toLowerCase()
-    const match = normalized
-      ? places.find((place) => place.name.toLowerCase().includes(normalized) || normalized.includes(place.name.toLowerCase()))
-      : null
+    const match = findRouteablePlace({
+      placeName,
+      lat,
+      lng,
+      candidates: [
+        selectedPlace,
+        activeDestination,
+        ...agentResolvedPlacesRef.current,
+        ...placeRegistry,
+        ...places,
+      ],
+    })
 
     if (match) {
       const registryMatch = rememberRegistryPlace({ ...match, source: match.source || 'agent', role: 'destination' }) || match
       setSelectedPlace(registryMatch)
       setFlyToLocation({ lat: registryMatch.lat, lng: registryMatch.lng, zoom: 15, id: registryMatch.id })
-      const nextRoutes = await drawRoutes(registryMatch, preference || 'fastest')
+      const nextRoutes = await drawRoutes(registryMatch, preference || 'coolest')
       return { selectedPlace: registryMatch, routes: nextRoutes }
     }
 
-    if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
-      const agentPlace = rememberRegistryPlace({ id: `agent-${lat}-${lng}`, name: placeName || 'Điểm đã chọn', type: 'place', source: 'agent', role: 'destination', lat, lng, description_vi: 'Điểm được chọn từ cuộc trò chuyện.' })
-      setSelectedPlace(agentPlace)
-      setFlyToLocation({ lat: agentPlace.lat, lng: agentPlace.lng, zoom: 15, id: agentPlace.id })
-      const nextRoutes = await drawRoutes(agentPlace, preference || 'fastest')
-      return { selectedPlace: agentPlace, routes: nextRoutes }
-    }
-
     return { ok: false, error: 'Không tìm thấy địa điểm trên bản đồ hiện tại.' }
-  }, [drawRoutes, places, rememberRegistryPlace])
+  }, [activeDestination, drawRoutes, placeRegistry, places, rememberRegistryPlace, selectedPlace])
 
   const toolCallbacks = useMemo(() => ({
     async search_places(args = {}) {
@@ -470,6 +530,15 @@ function App() {
       const originLng = args.lng ?? activeOrigin?.lng ?? userLocation.lng
       const result = await searchPlaces(category, originLat, originLng, args.radius || 2600)
       const categoryPlaces = mergeCategoryFallbackPlaces(category, result.places)
+      const normalizedSearchPlaces = categoryPlaces
+        .map((place) => createRegistryPlace({ ...place, source: place.source || 'search', role: 'destination' }))
+        .filter(Boolean)
+      agentResolvedPlacesRef.current = uniqueRouteablePlaces([
+        ...agentResolvedPlacesRef.current,
+        ...normalizedSearchPlaces,
+      ]).slice(-30)
+      setPlaceRegistry((currentRegistry) => normalizedSearchPlaces
+        .reduce((registry, place) => upsertRegistryPlace(registry, place), currentRegistry))
       recordValidationEvent({
         type: 'tool_result',
         toolName: 'search_places',
@@ -484,25 +553,38 @@ function App() {
     },
     async get_route(args = {}) {
       const routeArgs = normalizeRouteToolArgs(args)
-      const target = args.placeName
-        ? places.find((place) => place.name.toLowerCase().includes(args.placeName.toLowerCase()))
-        : selectedPlace
-      const toLat = routeArgs.toLat ?? target?.lat
-      const toLng = routeArgs.toLng ?? target?.lng
+      const hasExplicitDestination = Boolean(routeArgs.placeName)
+        || (Number.isFinite(Number(routeArgs.toLat)) && Number.isFinite(Number(routeArgs.toLng)))
+      const target = findRouteablePlace({
+        placeName: routeArgs.placeName,
+        lat: routeArgs.toLat,
+        lng: routeArgs.toLng,
+        candidates: [
+          selectedPlace,
+          activeDestination,
+          ...agentResolvedPlacesRef.current,
+          ...placeRegistry,
+          ...places,
+        ],
+      }) || (hasExplicitDestination ? null : selectedPlace)
+      const toLat = target?.lat
+      const toLng = target?.lng
       if (!Number.isFinite(Number(toLat)) || !Number.isFinite(Number(toLng))) return { ok: false, error: 'Chưa có điểm đến để tính đường.' }
-      const preference = routeArgs.preference
-      const originLat = routeArgs.fromLat ?? activeOrigin?.lat ?? userLocation.lat
-      const originLng = routeArgs.fromLng ?? activeOrigin?.lng ?? userLocation.lng
+      const preference = args.preference || args.priority || args.mode ? routeArgs.preference : 'coolest'
+      const origin = activeOrigin || userLocation
+      const originLat = origin.lat
+      const originLng = origin.lng
       const result = await runRouteCalculation({
         toLat,
         toLng,
         fromLat: originLat,
         fromLng: originLng,
         preference,
+        candidateMode: 'cool',
       })
       const singleRoute = result.stale ? [] : result.routes
       if (target) {
-        const registryTarget = rememberRegistryPlace({ ...target, role: 'destination' }) || target
+        const registryTarget = rememberRegistryPlace({ ...target, source: target.source || 'agent', role: 'destination' }) || target
         setSelectedPlace(registryTarget)
         setFlyToLocation({ lat: toLat, lng: toLng, zoom: 15, id: registryTarget.id })
       }
@@ -510,7 +592,7 @@ function App() {
         type: 'tool_result',
         toolName: 'get_route',
         preference,
-        origin: { lat: originLat, lng: originLng, source: activeOrigin?.source || userLocation.source || 'default' },
+        origin: { lat: originLat, lng: originLng, source: origin.source || 'default' },
         destination: { lat: toLat, lng: toLng },
         selectedPlace: target || null,
         routeCount: singleRoute.length,
@@ -558,7 +640,7 @@ function App() {
       setUserMemory(nextMemory)
       return { ok: true, memory: nextMemory }
     },
-  }), [activeOrigin, navigateMap, places, recordValidationEvent, rememberRegistryPlace, runRouteCalculation, selectedPlace, userMemory, userLocation])
+  }), [activeDestination, activeOrigin, navigateMap, placeRegistry, places, recordValidationEvent, rememberRegistryPlace, runRouteCalculation, selectedPlace, userMemory, userLocation])
 
   const appContext = useMemo(() => ({
     places,

@@ -16,6 +16,26 @@ const DESTINATION_B = {
   lng: 106.6925,
 };
 
+const HCMUT_DESTINATION = {
+  id: 'dh-bach-khoa-ly-thuong-kiet',
+  name: 'ĐH Bách Khoa TP.HCM cơ sở Lý Thường Kiệt',
+  type: 'university',
+  district: 'Quận 10',
+  lat: 10.7724,
+  lng: 106.6578,
+  tags: ['đại học', 'hcmut', 'lý thường kiệt'],
+  description_vi: 'Điểm đến demo chính ở Quận 10.',
+};
+
+const GPS_ORIGIN = {
+  id: 'gps-current-location',
+  name: 'Vị trí hiện tại',
+  source: 'gps',
+  role: 'origin',
+  lat: 10.80321,
+  lng: 106.73456,
+};
+
 const RESTAURANT_RECOMMENDATION_PLACES = [
   { id: 'pham-ngoc-thach-greenway', name: 'Đường Phạm Ngọc Thạch', type: 'greenway', district: 'Quận 3', lat: 10.7825, lng: 106.6942, tags: ['cây xanh', 'đi bộ', 'nhà thờ'], description_vi: 'Đường rợp bóng cây nối trung tâm với hồ Con Rùa.' },
   { id: 'quan-bui-original', name: 'Quán Bụi Original', type: 'restaurant', district: 'Quận 3', lat: 10.7839, lng: 106.6907, tags: ['cơm Việt', 'đi nhóm', 'máy lạnh'], description_vi: 'Món Việt dễ chọn trong khu trung tâm.' },
@@ -207,6 +227,123 @@ test('sendHermesMessage falls back to local get_route dispatch when CLIProxy is 
   }
 });
 
+test('direct Vietnamese route request to ĐH Bách Khoa uses active GPS origin and curated destination', async () => {
+  const originalFetch = globalThis.fetch;
+  const freshRoute = routeFor(HCMUT_DESTINATION);
+  let callbackArgs = null;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic direct route dispatch');
+  };
+
+  try {
+    const reply = await sendHermesMessage(
+      'chỉ đường tới ĐH Bách Khoa',
+      [],
+      {
+        places: [DESTINATION_A, HCMUT_DESTINATION],
+        placeRegistry: [GPS_ORIGIN, HCMUT_DESTINATION],
+        activeOrigin: GPS_ORIGIN,
+        routes: [],
+        selectedPlace: null,
+      },
+      {
+        async get_route(args) {
+          callbackArgs = args;
+          assert.equal(args.placeName, HCMUT_DESTINATION.name);
+          assert.equal(args.fromLat, GPS_ORIGIN.lat);
+          assert.equal(args.fromLng, GPS_ORIGIN.lng);
+          assert.equal(args.toLat, HCMUT_DESTINATION.lat);
+          assert.equal(args.toLng, HCMUT_DESTINATION.lng);
+          assert.equal(args.preference, 'coolest');
+          return { routes: [freshRoute], selectedPlace: HCMUT_DESTINATION, preference: args.preference };
+        },
+      },
+    );
+
+    assert.ok(callbackArgs);
+    assert.match(reply, /ĐH Bách Khoa|Bách Khoa/);
+    assert.match(reply, /Bản đồ đã cập nhật tuyến này/);
+    assert.doesNotMatch(reply, /\b10\.\d{3,}\s*,\s*106\.\d{3,}\b/);
+    assert.doesNotMatch(reply, /nhanh.*mát|mát.*nhanh|fastest|coolest|chọn.*tuyến|loại tuyến/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('direct route request falls back to selected/default active origin when GPS is absent', async () => {
+  const originalFetch = globalThis.fetch;
+  const selectedOrigin = { id: 'manual-origin', name: 'Điểm xuất phát thủ công', source: 'manual', role: 'origin', lat: 10.79001, lng: 106.70123 };
+  const freshRoute = routeFor(HCMUT_DESTINATION);
+  let callbackArgs = null;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic direct route dispatch');
+  };
+
+  try {
+    const reply = await sendHermesMessage(
+      'tìm đường tới hcmut',
+      [],
+      {
+        places: [HCMUT_DESTINATION],
+        activeOrigin: selectedOrigin,
+        routes: [],
+        selectedPlace: null,
+      },
+      {
+        async get_route(args) {
+          callbackArgs = args;
+          return { routes: [freshRoute], selectedPlace: HCMUT_DESTINATION, preference: args.preference };
+        },
+      },
+    );
+
+    assert.equal(callbackArgs.fromLat, selectedOrigin.lat);
+    assert.equal(callbackArgs.fromLng, selectedOrigin.lng);
+    assert.equal(callbackArgs.toLat, HCMUT_DESTINATION.lat);
+    assert.equal(callbackArgs.toLng, HCMUT_DESTINATION.lng);
+    assert.match(reply, /ĐH Bách Khoa|Bách Khoa/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('get_route tool payload is enriched from active origin and routeable registry destination', async () => {
+  let callbackArgs = null;
+
+  const result = await executeToolCall(
+    'get_route',
+    {
+      placeName: 'ĐH Bách Khoa',
+      fromLat: 1,
+      fromLng: 2,
+      toLat: 3,
+      toLng: 4,
+    },
+    {
+      async get_route(args) {
+        callbackArgs = args;
+        return { routes: [routeFor(HCMUT_DESTINATION)], selectedPlace: HCMUT_DESTINATION, preference: args.preference };
+      },
+    },
+    {
+      activeOrigin: GPS_ORIGIN,
+      placeRegistry: [GPS_ORIGIN, HCMUT_DESTINATION],
+      places: [],
+      routes: [],
+    },
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(callbackArgs.placeName, HCMUT_DESTINATION.name);
+  assert.equal(callbackArgs.fromLat, GPS_ORIGIN.lat);
+  assert.equal(callbackArgs.fromLng, GPS_ORIGIN.lng);
+  assert.equal(callbackArgs.toLat, HCMUT_DESTINATION.lat);
+  assert.equal(callbackArgs.toLng, HCMUT_DESTINATION.lng);
+  assert.equal(callbackArgs.preference, 'coolest');
+});
+
 test('Agent route tool schema allows contextual routing without forced preference prompting', () => {
   const getRouteTool = AGENT_TOOLS.find((tool) => tool.function?.name === 'get_route')?.function;
   const navigateTool = AGENT_TOOLS.find((tool) => tool.function?.name === 'navigate_map')?.function;
@@ -238,7 +375,7 @@ test('clear route request with known destination dispatches without asking route
         async get_route(args) {
           callbackCount += 1;
           assert.equal(args.placeName, DESTINATION_B.name);
-          assert.equal(args.preference, 'fastest');
+          assert.equal(args.preference, 'coolest');
           return { routes: [freshRoute], selectedPlace: DESTINATION_B, preference: args.preference };
         },
       },

@@ -150,6 +150,7 @@ function summarizePlace(place) {
 function buildContext(context = {}) {
   const userLocation = context.activeOrigin || context.userLocation;
   const mapCenter = context.mapCenter;
+  const registryPlaces = (context.placeRegistry || []).filter((place) => place?.name);
   return [
     Number.isFinite(Number(userLocation?.lat)) && Number.isFinite(Number(userLocation?.lng))
       ? `Active route origin của người dùng: lat=${userLocation.lat}, lng=${userLocation.lng}, source=${userLocation.source || 'default'}${userLocation.label || userLocation.name ? ` (${userLocation.label || userLocation.name})` : ''}. Dùng tọa độ này làm mặc định cho weather, search_places, get_current_environment và get_route khi args thiếu vị trí.`
@@ -158,8 +159,10 @@ function buildContext(context = {}) {
     context.mood ? `Mood người dùng: ${context.mood}` : '',
     context.weather ? `Thời tiết/AQI: ${context.weather.temp}°C, ẩm ${context.weather.humidity}%, gió ${context.weather.wind_speed} m/s, AQI ${context.weather.aqi}, PM2.5 ${context.weather.pm25}` : '',
     context.selectedPlace ? `Địa điểm đang chọn: ${summarizePlace(context.selectedPlace)}` : '',
+    context.activeDestination ? `Điểm đến active: ${summarizePlace(context.activeDestination)}` : '',
     context.routes?.length ? `Tuyến đang hiển thị: ${context.routes.slice(0, 1).map((route) => `${route.label} ${route.durationText}, ${route.distanceText}, độ dễ chịu ${route.comfortScore || 'demo'}/100`).join('; ')}` : '',
-    context.places?.length ? `Địa điểm HCMC vừa tìm: ${context.places.slice(0, 8).map((place) => summarizePlace(place)).join('\n')}` : ''
+    context.places?.length ? `Địa điểm HCMC vừa tìm: ${context.places.slice(0, 8).map((place) => summarizePlace(place)).join('\n')}` : '',
+    registryPlaces.length ? `Place registry active/curated/search/GPS/manual/Agent: ${registryPlaces.slice(0, 12).map((place) => summarizePlace(place)).join('\n')}` : ''
   ].filter(Boolean).join('\n');
 }
 
@@ -224,7 +227,10 @@ function isRouteIntent(message = '') {
 }
 
 function routePreferenceFromMessage(message = '') {
-  return normalizeRoutePreference(normalizeSearchText(message));
+  const normalized = normalizeSearchText(message);
+  if (includesAny(normalized, ['nhanh', 'fastest', 'quickest', 'shortest'])) return 'fastest';
+  if (normalizeRoutePreference(normalized) === 'coolest') return 'coolest';
+  return 'coolest';
 }
 
 function includesAny(text = '', keywords = []) {
@@ -250,12 +256,64 @@ function sanitizeVisibleReply(reply = '', userMessage = '') {
     .trim();
 }
 
+function uniquePlaces(places = []) {
+  const seen = new Set();
+  const result = [];
+  for (const place of places) {
+    if (!place?.name) continue;
+    const key = place.id || `${place.lat},${place.lng},${place.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(place);
+  }
+  return result;
+}
+
+function routeableContextPlaces(context = {}) {
+  return uniquePlaces([
+    context.selectedPlace,
+    context.activeDestination,
+    ...(context.placeRegistry || []),
+    ...(context.places || []),
+  ]);
+}
+
+function destinationTextFromRouteMessage(message = '') {
+  return normalizeSearchText(message)
+    .replace(/\b(?:tim|chi|dan)\s+duong\b/g, ' ')
+    .replace(/\bduong\s+di\b/g, ' ')
+    .replace(/\b(?:directions?|route)\b/g, ' ')
+    .replace(/\b(?:toi|den|tới|đến|ve|về|ra|di|đi|giup|giúp|minh|mình|cho|toi|tôi)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function placeSearchAliases(place = {}) {
+  return [
+    normalizeSearchText(place.name || ''),
+    normalizeSearchText(place.id || '').replace(/-/g, ' '),
+    ...(Array.isArray(place.tags) ? place.tags.map((tag) => normalizeSearchText(tag)) : []),
+  ]
+    .map((alias) => alias.replace(/\b(?:tp hcm|tphcm|thanh pho ho chi minh|co so|ly thuong kiet)\b/g, ' ').replace(/\s+/g, ' ').trim())
+    .filter((alias, index, aliases) => alias && alias.length >= 3 && aliases.indexOf(alias) === index);
+}
+
+function placeMatchesRouteQuery(place = {}, normalizedMessage = '', destinationText = '') {
+  return placeSearchAliases(place).some((alias) => (
+    normalizedMessage.includes(alias)
+    || (destinationText.length >= 4 && (alias.includes(destinationText) || destinationText.includes(alias)))
+    || (alias.length >= 4 && destinationText.startsWith(alias))
+    || (destinationText.length >= 4 && alias.startsWith(destinationText))
+  ));
+}
+
 function findPlaceMention(message = '', context = {}) {
   const normalized = normalizeSearchText(message);
-  return (context.places || [])
+  const destinationText = destinationTextFromRouteMessage(message);
+  return routeableContextPlaces(context)
     .filter((place) => place?.name)
     .sort((first, second) => String(second.name).length - String(first.name).length)
-    .find((place) => normalized.includes(normalizeSearchText(place.name))) || null;
+    .find((place) => placeMatchesRouteQuery(place, normalized, destinationText)) || null;
 }
 
 function placeMentionAliases(place = {}) {
@@ -307,8 +365,11 @@ async function tryLocalRouteDispatch(userMessage, callbacks = {}, context = {}) 
   if (!place) return null;
 
   const preference = routePreferenceFromMessage(userMessage);
+  const userLocation = context.activeOrigin || context.userLocation || DEFAULT_USER_LOCATION;
   const args = normalizeRouteToolArgs({
     placeName: place?.name,
+    fromLat: userLocation.lat,
+    fromLng: userLocation.lng,
     toLat: place?.lat,
     toLng: place?.lng,
     preference,
@@ -443,10 +504,61 @@ function fallbackToolResult(toolName, args, context = {}) {
   return { ok: false, error: `Tool không được hỗ trợ: ${toolName}` };
 }
 
+function isFiniteCoordinatePair(lat, lng) {
+  return Number.isFinite(Number(lat)) && Number.isFinite(Number(lng));
+}
+
+function sameCoordinates(first = {}, second = {}) {
+  return isFiniteCoordinatePair(first.lat, first.lng)
+    && isFiniteCoordinatePair(second.lat, second.lng)
+    && Math.abs(Number(first.lat) - Number(second.lat)) < 0.00001
+    && Math.abs(Number(first.lng) - Number(second.lng)) < 0.00001;
+}
+
+function findRouteTargetFromArgs(args = {}, context = {}) {
+  const routeablePlaces = routeableContextPlaces(context);
+  if (args.placeName) {
+    const match = findPlaceMention(String(args.placeName), { ...context, places: routeablePlaces });
+    if (match) return match;
+  }
+
+  if (isFiniteCoordinatePair(args.toLat, args.toLng)) {
+    return routeablePlaces.find((place) => sameCoordinates(place, { lat: args.toLat, lng: args.toLng })) || null;
+  }
+
+  return null;
+}
+
+function enrichRouteToolArgs(toolName, rawArgs = {}, context = {}) {
+  const args = normalizeRouteToolArgs(rawArgs);
+  if (toolName !== 'get_route' && toolName !== 'navigate_map') return args;
+
+  const userLocation = context.activeOrigin || context.userLocation || DEFAULT_USER_LOCATION;
+  const nextArgs = { ...args };
+  if (!rawArgs.preference && !rawArgs.priority && !rawArgs.mode) nextArgs.preference = 'coolest';
+
+  if (toolName === 'get_route') {
+    const target = findRouteTargetFromArgs(nextArgs, context);
+    if (target) {
+      nextArgs.placeName = target.name;
+      nextArgs.toLat = target.lat;
+      nextArgs.toLng = target.lng;
+    }
+    if (isFiniteCoordinatePair(userLocation.lat, userLocation.lng)) {
+      nextArgs.fromLat = userLocation.lat;
+      nextArgs.fromLng = userLocation.lng;
+    }
+  }
+
+  return nextArgs;
+}
+
 export async function executeToolCall(toolName, args = {}, callbacks = {}, context = {}) {
   if (toolName === 'remember_user_info') return writeUserMemory(args.information || args.fact || args.note);
 
-  const toolArgs = toolName === 'get_route' || toolName === 'navigate_map' ? normalizeRouteToolArgs(args) : args;
+  const toolArgs = toolName === 'get_route' || toolName === 'navigate_map'
+    ? enrichRouteToolArgs(toolName, args, context)
+    : args;
   const appResult = await callAppTool(callbacks, toolName, toolArgs);
   if (appResult !== null && appResult !== undefined) return { ok: true, result: appResult };
 
