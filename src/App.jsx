@@ -496,7 +496,7 @@ function App() {
                     aria-pressed={isActive}
                     onClick={() => handleSelectRouteCandidate(candidate)}
                   >
-                    <span className="route-candidate-name">{candidate.label || (index === 0 ? 'Tuyến nhanh nhất' : 'Tuyến mát')}</span>
+                    <span className="route-candidate-name">{candidate.label || (index === 0 ? 'Tuyến nhanh nhất' : 'Tuyến mát ước tính')}</span>
                     <span className="route-candidate-meta">
                       {candidate.distanceText} · {candidate.durationText} · Dễ chịu {Math.round(candidate.comfortScore || 0)}/100
                     </span>

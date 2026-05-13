@@ -162,7 +162,7 @@ test('route selection chooses fastest duration and coolest highest comfort among
     assertDrawableRoute(coolest, 'osrm');
     assert.equal(fastest.label, 'Tuyến nhanh nhất');
     assert.equal(fastest.preference, 'fastest');
-    assert.equal(coolest.label, 'Tuyến mát');
+    assert.equal(coolest.label, 'Tuyến mát ước tính');
     assert.equal(coolest.preference, 'coolest');
     assert.equal(fastest.duration, 600);
     assert.deepEqual(fastest.geometry.coordinates, fastCoordinates);
@@ -221,7 +221,7 @@ test('popup route candidate mode returns fastest and cooler valid OSRM road alte
 
     assert.equal(routes.length, 2);
     assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
-    assertPopupRoadOption(routes[1], { label: 'Tuyến mát', preference: 'coolest' });
+    assertPopupRoadOption(routes[1], { label: 'Tuyến mát ước tính', preference: 'coolest' });
     assert.equal(routes[0].duration, 540);
     assert.deepEqual(routes[0].geometry.coordinates, fastPolluted);
     assert.deepEqual(routes[1].geometry.coordinates, coolGreen);
@@ -280,7 +280,7 @@ test('popup route candidate mode keeps the cool choice inside the detour guard',
 
     assert.equal(routes.length, 2);
     assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
-    assertPopupRoadOption(routes[1], { label: 'Tuyến mát', preference: 'coolest' });
+    assertPopupRoadOption(routes[1], { label: 'Tuyến mát ước tính', preference: 'coolest' });
     assert.deepEqual(routes[0].geometry.coordinates, shortPolluted);
     assert.deepEqual(routes[1].geometry.coordinates, boundedCool);
     assert.equal(routes.some((route) => JSON.stringify(route.geometry.coordinates) === JSON.stringify(excessiveGreen)), false);
@@ -290,7 +290,7 @@ test('popup route candidate mode keeps the cool choice inside the detour guard',
   }
 });
 
-test('popup route candidate mode returns one OSRM option when only one valid road alternative exists', async () => {
+test('popup route candidate mode clones one valid OSRM road route into fastest and cool estimate options', async () => {
   const onlyRoadRoute = [[ORIGIN.lng, ORIGIN.lat], [106.704, 10.779], [106.707, 10.782], [DESTINATION.lng, DESTINATION.lat]];
   const restoreFetch = installFetch(async (url) => {
     const href = String(url);
@@ -316,10 +316,44 @@ test('popup route candidate mode returns one OSRM option when only one valid roa
       { candidateMode: 'cool' },
     );
 
-    assert.equal(routes.length, 1);
+    assert.equal(routes.length, 2);
     assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
+    assertPopupRoadOption(routes[1], { label: 'Tuyến mát ước tính', preference: 'coolest' });
     assert.deepEqual(routes[0].geometry.coordinates, onlyRoadRoute);
+    assert.deepEqual(routes[1].geometry.coordinates, onlyRoadRoute);
+    assert.notEqual(routes[0].id, routes[1].id);
+    assert.equal(routes[1].geometry.coordinates.length > 2, true);
     assert.equal(routes.some((route) => route.source === 'fallback'), false);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('popup route candidate mode returns no options when OSRM has no road-following geometry', async () => {
+  const restoreFetch = installFetch(async (url) => {
+    const href = String(url);
+    if (href.includes('/route/v1/driving/')) {
+      return osrmResponse([
+        osrmRoute({ coordinates: [[ORIGIN.lng, ORIGIN.lat], [DESTINATION.lng, DESTINATION.lat]], duration: 680, distance: 1800 }),
+        osrmRoute({ coordinates: [], duration: 650, distance: 1700 }),
+      ]);
+    }
+    if (href.includes('air-quality-api.open-meteo.com')) return weatherResponse().air;
+    if (href.includes('api.open-meteo.com')) return weatherResponse().weather;
+    return jsonResponse({ elements: [{ type: 'count', tags: { total: '2' } }] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(
+      DESTINATION.lat,
+      DESTINATION.lng,
+      ORIGIN.lat,
+      ORIGIN.lng,
+      'coolest',
+      { candidateMode: 'cool' },
+    );
+
+    assert.deepEqual(routes, []);
   } finally {
     restoreFetch();
   }

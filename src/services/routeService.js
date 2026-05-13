@@ -14,7 +14,7 @@ const ROUTE_TOTAL_TIMEOUT_MS = 4400;
 const COOL_DETOUR_MAX_RATIO = 1.35;
 const MIN_ROAD_OPTION_COORDINATES = 3;
 const FASTEST_ROUTE_LABEL = 'Tuyến nhanh nhất';
-const COOL_ROUTE_LABEL = 'Tuyến mát';
+const COOL_ROUTE_LABEL = 'Tuyến mát ước tính';
 const ROUTE_PRIMARY_COLOR = '#34d399';
 const ROUTE_CANDIDATE_COLORS = [ROUTE_PRIMARY_COLOR, '#6ee7b7'];
 
@@ -353,9 +353,9 @@ function pickRouteCandidateRoutes(routes) {
     .map((route) => withDetourRatio(route, baseline))
     .filter(isWithinDetourGuard)
     .sort(compareCoolRoutes);
-  const coolest = coolCandidates[0];
+  const coolest = coolCandidates[0] || fastest;
 
-  return coolest ? [fastestOption, withRouteCandidateMetadata(coolest, 'coolest', baseline)] : [fastestOption];
+  return [fastestOption, withRouteCandidateMetadata(coolest, 'coolest', baseline)];
 }
 
 async function buildFallbackRoutePool(toLat, toLng, fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng, { deadline } = {}) {

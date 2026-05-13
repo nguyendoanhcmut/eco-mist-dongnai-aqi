@@ -37,6 +37,21 @@ test('top chrome keeps search on the far left and compact status on the right', 
   assert.match(searchCss, /z-index:\s*12/);
 });
 
+test('search bar uses a more prominent glass surface and focus treatment', () => {
+  const searchCss = read('components/SearchBar.css');
+  const wrapBlock = cssBlock(searchCss, '.search-input-wrap');
+  const focusBlock = cssBlock(searchCss, '.search-input-wrap:focus-within');
+  const placeholderBlock = cssBlock(searchCss, '.search-input-wrap input::placeholder');
+
+  assert.equal(cssNumber(searchCss, '.search-input-wrap', 'min-height') >= 46, true);
+  assert.match(wrapBlock, /border:\s*1px solid rgba\(248,\s*250,\s*252,\s*0\.34\)/);
+  assert.match(wrapBlock, /background:\s*linear-gradient/);
+  assert.match(wrapBlock, /box-shadow:\s*0 18px 54px rgba\(2,\s*6,\s*23,\s*0\.44\)/);
+  assert.match(focusBlock, /border-color:\s*rgba\(197,\s*165,\s*90,\s*0\.78\)/);
+  assert.match(focusBlock, /0 0 0 3px rgba\(197,\s*165,\s*90,\s*0\.18\)/);
+  assert.match(placeholderBlock, /color:\s*rgba\(226,\s*232,\s*240,\s*0\.74\)/);
+});
+
 test('top status strip includes contextual labels for AQI, temperature, and HCMC time', () => {
   const dashboardSource = read('components/Dashboard.jsx');
   const appSource = read('App.jsx');
