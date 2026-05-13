@@ -166,7 +166,33 @@ function buildContext(context = {}) {
   ].filter(Boolean).join('\n');
 }
 
-function buildSystemPrompt(context = {}, personaMode = 'chill') {
+function detectUserLanguage(message = '') {
+  const rawText = String(message || '');
+  const normalized = normalizeSearchText(rawText);
+  const hasVietnameseDiacritics = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(rawText);
+  const hasVietnameseFunctionWords = /\b(?:chi|duong|toi|den|cong|vien|quan|goi|y|cho|minh|khong|gan|mat|di|chot)\b/.test(normalized);
+  const hasEnglishRouteWords = /\b(?:directions?|route|nearby|recommend|recommendation|decent|park|university|please|from|to|any)\b/i.test(rawText);
+
+  if (hasVietnameseDiacritics || (hasVietnameseFunctionWords && !hasEnglishRouteWords)) {
+    return { code: 'vi', label: 'Vietnamese', replyDirective: 'Trả lời bằng tiếng Việt.' };
+  }
+
+  if (hasEnglishRouteWords) {
+    return { code: 'en', label: 'English', replyDirective: 'Reply in English.' };
+  }
+
+  return { code: 'vi', label: 'Vietnamese', replyDirective: 'Trả lời bằng tiếng Việt.' };
+}
+
+function buildLanguageRules(userLanguage) {
+  return `LANGUAGE RULES:
+- Detected user language: ${userLanguage.label}.
+- ${userLanguage.replyDirective}
+- Route and recommendation replies must follow the latest user prompt language. The Vietnamese persona notes are style references; when the user writes in English, carry the same concise, natural Saigon-friend tone in English instead of outputting Vietnamese canned fragments.
+- Keep place names as their proper names, and do not reveal raw lat/lng coordinates unless the user explicitly asks for coordinates.`;
+}
+
+function buildSystemPrompt(context = {}, personaMode = 'chill', userLanguage = detectUserLanguage('')) {
   const contextText = buildContext(context);
   const personaPrompt = personaMode === 'matday' ? PROMPT_MATDAY : PROMPT_CHILL;
   const memory = readUserMemory();
@@ -184,6 +210,8 @@ function buildSystemPrompt(context = {}, personaMode = 'chill') {
 
   return `${personaPrompt}
 
+${buildLanguageRules(userLanguage)}
+
 Thời gian hiện tại: ${timeStr}. ${timeHint}
 
 ${RECOMMENDATION_FLOW_RULES}
@@ -193,6 +221,39 @@ ${memory || 'Chưa có thông tin đã lưu.'}
 
 Ngữ cảnh app hiện tại:
 ${contextText || 'Chưa có dữ liệu, trả lời thật thà.'}`;
+}
+
+function localizedFallbackText(key, userLanguage, context = {}, error = null) {
+  const isEnglish = userLanguage.code === 'en';
+  const weather = context.weather
+    ? `AQI ${context.weather.aqi}, ${context.weather.temp}°C`
+    : (isEnglish ? 'no live weather data yet' : 'chưa có dữ liệu thời tiết live');
+
+  if (key === 'empty') {
+    return isEnglish
+      ? 'Hermes hit a small snag. Send a shorter note and I’ll try again.'
+      : 'Hermes bị khựng một nhịp. Nhắn lại ngắn hơn giúp tôi nhé.';
+  }
+
+  if (key === 'toolLoop') {
+    return isEnglish
+      ? 'I called tools too many times, so I’m stopping to avoid a loop. Send a more specific request and I’ll retry.'
+      : 'Tôi gọi tool hơi nhiều nên dừng lại để tránh vòng lặp. Bạn nhắn lại yêu cầu cụ thể hơn nhé.';
+  }
+
+  if (key === 'unresolved') {
+    return isEnglish
+      ? 'Hermes could not settle on an answer after using tools. Try again in a moment.'
+      : 'Hermes chưa chốt được câu trả lời sau khi gọi tool. Thử lại giúp tôi nhé.';
+  }
+
+  if (key === 'proxyError') {
+    return isEnglish
+      ? `CLIProxy is still waking up: ${error?.message || 'unknown error'}. Current data: ${weather}. Try again in a moment.`
+      : `CLIProxy đang ngủ quên: ${error?.message || 'lỗi không rõ'}. Dữ liệu hiện có: ${weather}. Hỏi lại sau một nhịp nhé.`;
+  }
+
+  return isEnglish ? 'Try again in a moment.' : 'Thử lại giúp tôi nhé.';
 }
 
 function normalizeHistory(history = []) {
@@ -422,8 +483,9 @@ export async function compactHermesHistory(history = []) {
 }
 
 export async function sendHermesMessage(userMessage, history = [], context = {}, callbacks = {}, personaMode = 'chill') {
+  const userLanguage = detectUserLanguage(userMessage);
   const messages = [
-    { role: 'system', content: buildSystemPrompt(context, personaMode) },
+    { role: 'system', content: buildSystemPrompt(context, personaMode, userLanguage) },
     ...normalizeHistory(history),
     { role: 'user', content: userMessage }
   ];
@@ -435,11 +497,11 @@ export async function sendHermesMessage(userMessage, history = [], context = {},
       const toolCalls = assistantMessage.tool_calls || [];
 
       if (!toolCalls.length) {
-        return sanitizeVisibleReply(assistantMessage.content?.trim() || 'Hermes bị khựng một nhịp. Nhắn lại ngắn hơn giúp tôi nhé.', userMessage);
+        return sanitizeVisibleReply(assistantMessage.content?.trim() || localizedFallbackText('empty', userLanguage, context), userMessage);
       }
 
       if (round === MAX_TOOL_ROUNDS) {
-        return sanitizeVisibleReply('Tôi gọi tool hơi nhiều nên dừng lại để tránh vòng lặp. Bạn nhắn lại yêu cầu cụ thể hơn nhé.', userMessage);
+        return sanitizeVisibleReply(localizedFallbackText('toolLoop', userLanguage, context), userMessage);
       }
 
       messages.push({
@@ -461,9 +523,8 @@ export async function sendHermesMessage(userMessage, history = [], context = {},
       }
     }
 
-    return sanitizeVisibleReply('Hermes chưa chốt được câu trả lời sau khi gọi tool. Thử lại giúp tôi nhé.', userMessage);
+    return sanitizeVisibleReply(localizedFallbackText('unresolved', userLanguage, context), userMessage);
   } catch (error) {
-    const weather = context.weather ? `AQI ${context.weather.aqi}, ${context.weather.temp}°C` : 'chưa có dữ liệu thời tiết live';
-    return sanitizeVisibleReply(`CLIProxy đang ngủ quên: ${error.message}. Dữ liệu hiện có: ${weather}. Hỏi lại sau một nhịp nhé.`, userMessage);
+    return sanitizeVisibleReply(localizedFallbackText('proxyError', userLanguage, context, error), userMessage);
   }
 }

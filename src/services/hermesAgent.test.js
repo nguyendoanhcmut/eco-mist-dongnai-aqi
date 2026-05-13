@@ -84,6 +84,13 @@ test('Agent visible route and recommendation replies have no local canned source
   assert.doesNotMatch(source, /Đã tính tuyến|Đã chốt|Bản đồ đã cập nhật tuyến này|route tool chưa trả được tuyến/);
 });
 
+test('Agent persona prompt does not force Vietnamese for English route or recommendation replies', () => {
+  const source = readFileSync(new URL('../airdebtData.js', import.meta.url), 'utf8');
+
+  assert.doesNotMatch(source, /Trả lời bằng tiếng Việt/);
+  assert.match(source, /ngôn ngữ.*user|user.*ngôn ngữ/i);
+});
+
 test('executeToolCall get_route dispatches direct App callback with empty context routes', async () => {
   let callCount = 0;
   const callbackRoute = routeFor(DESTINATION_B);
@@ -249,6 +256,7 @@ test('direct Vietnamese route request to ĐH Bách Khoa uses active GPS origin a
       const systemPrompt = body.messages.find((message) => message.role === 'system')?.content || '';
       assert.match(systemPrompt, /source=gps/);
       assert.match(systemPrompt, /ĐH Bách Khoa TP\.HCM cơ sở Lý Thường Kiệt/);
+      assert.match(systemPrompt, /Detected user language:\s*Vietnamese|Ngôn ngữ user.*Tiếng Việt/i);
       return jsonResponse({
         choices: [{
           message: {
@@ -307,6 +315,91 @@ test('direct Vietnamese route request to ĐH Bách Khoa uses active GPS origin a
     assert.doesNotMatch(reply, /Đã tính tuyến|Bản đồ đã cập nhật tuyến này/);
     assert.doesNotMatch(reply, /\b10\.\d{3,}\s*,\s*106\.\d{3,}\b/);
     assert.doesNotMatch(reply, /nhanh.*mát|mát.*nhanh|fastest|coolest|chọn.*tuyến|loại tuyến/i);
+    const routeToolResult = JSON.parse(toolMessages[0].content);
+    assert.equal(routeToolResult.result.routes.length, 1);
+    assert.equal(routeToolResult.result.selectedPlace.id, HCMUT_DESTINATION.id);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('direct English route request to HCMUT keeps visible Agent reply in English while routing from active origin', async () => {
+  const originalFetch = globalThis.fetch;
+  const freshRoute = routeFor(HCMUT_DESTINATION);
+  let callbackArgs = null;
+  let requestCount = 0;
+  const toolMessages = [];
+
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    const body = JSON.parse(options.body);
+    requestCount += 1;
+
+    if (requestCount === 1) {
+      const systemPrompt = body.messages.find((message) => message.role === 'system')?.content || '';
+      assert.match(systemPrompt, /Detected user language:\s*English|Ngôn ngữ user.*English/i);
+      assert.match(systemPrompt, /Reply in English|answer in English|trả lời bằng tiếng Anh/i);
+      assert.doesNotMatch(systemPrompt, /Trả lời bằng tiếng Việt/);
+      assert.match(systemPrompt, /source=gps/);
+      assert.match(systemPrompt, /ĐH Bách Khoa TP\.HCM cơ sở Lý Thường Kiệt/);
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{
+              id: 'call-route-hcmut-en',
+              type: 'function',
+              function: {
+                name: 'get_route',
+                arguments: JSON.stringify({ placeName: 'HCMUT', preference: 'coolest' }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+
+    toolMessages.push(...body.messages.filter((message) => message.role === 'tool'));
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'I have the estimated cool route to HCMUT ready on the map. It uses your current starting point and keeps to one practical route.',
+        },
+      }],
+    });
+  };
+
+  try {
+    const reply = await sendHermesMessage(
+      'directions to HCMUT',
+      [],
+      {
+        places: [DESTINATION_A, HCMUT_DESTINATION],
+        placeRegistry: [GPS_ORIGIN, HCMUT_DESTINATION],
+        activeOrigin: GPS_ORIGIN,
+        routes: [],
+        selectedPlace: null,
+      },
+      {
+        async get_route(args) {
+          callbackArgs = args;
+          assert.equal(args.placeName, HCMUT_DESTINATION.name);
+          assert.equal(args.fromLat, GPS_ORIGIN.lat);
+          assert.equal(args.fromLng, GPS_ORIGIN.lng);
+          assert.equal(args.toLat, HCMUT_DESTINATION.lat);
+          assert.equal(args.toLng, HCMUT_DESTINATION.lng);
+          assert.equal(args.preference, 'coolest');
+          return { routes: [freshRoute], selectedPlace: HCMUT_DESTINATION, preference: args.preference };
+        },
+      },
+    );
+
+    assert.ok(callbackArgs);
+    assert.equal(requestCount, 2);
+    assert.match(reply, /HCMUT|estimated cool route|current starting point/i);
+    assert.doesNotMatch(reply, /Tuyến tới|tuyến mát|Bách Khoa đã sẵn|Đã tính tuyến|Bản đồ đã cập nhật tuyến này/i);
+    assert.doesNotMatch(reply, /\b10\.\d{3,}\s*,\s*106\.\d{3,}\b/);
+    assert.doesNotMatch(reply, /nhanh.*mát|mát.*nhanh|fastest|coolest|choose.*route|route type/i);
     const routeToolResult = JSON.parse(toolMessages[0].content);
     assert.equal(routeToolResult.result.routes.length, 1);
     assert.equal(routeToolResult.result.selectedPlace.id, HCMUT_DESTINATION.id);
