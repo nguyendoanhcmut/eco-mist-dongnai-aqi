@@ -42,3 +42,12 @@ export function createSearchPlace(location, idFactory = () => Date.now()) {
     description_vi: 'Địa điểm được chọn từ thanh tìm kiếm. Mở mô tả trước, chỉ tính tuyến khi bạn bấm Đi tới.',
   };
 }
+
+export async function routePlaceFromPopup(place, onRoute, onClose) {
+  if (!place || typeof onRoute !== 'function') return [];
+
+  const routes = await onRoute(place);
+  const hasRoute = Array.isArray(routes) ? routes.length > 0 : Boolean(routes);
+  if (hasRoute) onClose?.();
+  return routes;
+}

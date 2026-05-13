@@ -3,6 +3,7 @@ import maplibregl from 'maplibre-gl'
 import Popup from './Popup'
 import PlacePopup from './PlacePopup'
 import Legend from './Legend'
+import { routePlaceFromPopup } from '../services/placePopupFlow.js'
 import { getRouteLayerSummary, syncRouteLayer } from './mapRouteLayer.js'
 import { getGreenOverlayLayerSummary, syncGreenOverlayLayers } from './hcmGreenOverlayLayer.js'
 import './Map.css'
@@ -672,7 +673,11 @@ function Map({
           place={selectedPlace}
           position={placePopupPosition}
           onClose={() => onClosePlacePopupRef.current?.()}
-          onRoute={(place) => onRouteToPlaceRef.current?.(place)}
+          onRoute={(place) => routePlaceFromPopup(
+            place,
+            onRouteToPlaceRef.current,
+            onClosePlacePopupRef.current,
+          )}
         />
       )}
       <Legend />

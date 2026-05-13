@@ -289,18 +289,13 @@ function App() {
     async search_places(args = {}) {
       const category = args.category || 'restaurant'
       const result = await searchPlaces(category, args.lat ?? userLocation.lat, args.lng ?? userLocation.lng, args.radius || 2600)
-      const mergedPlaces = mergeWithCuratedPlaces(result.places)
       const categoryPlaces = mergeCategoryFallbackPlaces(category, result.places)
-      const selectedResultPlace = result.places[0] || categoryPlaces[0] || null
-      setPlaces(mergedPlaces)
-      setSelectedPlace(selectedResultPlace)
-      if (selectedResultPlace) setFlyToLocation({ lat: selectedResultPlace.lat, lng: selectedResultPlace.lng, zoom: 15, id: selectedResultPlace.id })
       recordValidationEvent({
         type: 'tool_result',
         toolName: 'search_places',
         category,
         origin: { lat: args.lat ?? userLocation.lat, lng: args.lng ?? userLocation.lng },
-        selectedPlace: selectedResultPlace,
+        selectedPlace: null,
         routeCount: 0,
         ok: true,
         note: `${categoryPlaces.length} curated/search places available`,

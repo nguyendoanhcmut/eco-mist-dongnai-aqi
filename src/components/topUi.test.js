@@ -21,28 +21,52 @@ function cssBlock(source, selector) {
   return source.match(new RegExp(`${selector.replaceAll('.', '\\.')}\\s*\\{([^}]+)\\}`))?.[1] || '';
 }
 
-test('top search is the highest app chrome control above the status strip', () => {
+test('top chrome keeps search on the far left and compact status on the right', () => {
   const appSource = read('App.jsx');
   const searchCss = read('components/SearchBar.css');
   const dashboardCss = read('components/Dashboard.css');
 
   assert.ok(appSource.indexOf('<SearchBar') < appSource.indexOf('<Dashboard'));
-  assert.equal(cssNumber(searchCss, '.search-bar', 'top'), 8);
-  assert.equal(cssNumber(dashboardCss, '.dashboard', 'top'), 64);
-  assert.ok(cssNumber(searchCss, '.search-bar', 'top') < cssNumber(dashboardCss, '.dashboard', 'top'));
+  assert.equal(cssNumber(searchCss, '.search-bar', 'top'), 10);
+  assert.equal(cssNumber(searchCss, '.search-bar', 'left'), 14);
+  assert.doesNotMatch(cssBlock(searchCss, '.search-bar'), /translateX\(-50%\)/);
+  assert.equal(cssNumber(dashboardCss, '.dashboard', 'top'), 10);
+  assert.equal(cssNumber(dashboardCss, '.dashboard', 'right'), 14);
+  assert.doesNotMatch(cssBlock(dashboardCss, '.dashboard'), /translateX\(-50%\)/);
+  assert.match(read('App.css'), /--top-chrome-height:\s*64px/);
   assert.match(searchCss, /z-index:\s*12/);
 });
 
-test('top status strip includes AQI, current time, and temperature', () => {
+test('top status strip includes contextual labels for AQI, temperature, and HCMC time', () => {
   const dashboardSource = read('components/Dashboard.jsx');
   const appSource = read('App.jsx');
 
   assert.match(appSource, /weather=\{weather\}/);
   assert.match(dashboardSource, /dashboard-status-strip/);
   assert.match(dashboardSource, /AQI \{avgAqi\}/);
+  assert.match(dashboardSource, /Nhiệt độ/);
+  assert.match(dashboardSource, /Giờ HCMC/);
   assert.match(dashboardSource, /toLocaleTimeString/);
   assert.match(dashboardSource, /temperature-chip/);
   assert.match(dashboardSource, /weather\?\.temp/);
+});
+
+test('Agent personality chooser UI is removed from the chat component', () => {
+  const agentSource = read('components/AgentChat.jsx');
+  const agentCss = read('components/AgentChat.css');
+
+  assert.doesNotMatch(agentSource, /persona-toggle|setPersonaMode|Chọn giọng chat|M\?t d\?y|Mất dạy|matday-mode/);
+  assert.match(agentSource, /const personaMode = 'chill'/);
+  assert.doesNotMatch(agentCss, /persona-toggle|matday-mode/);
+});
+
+test('Agent search_places callback does not select, fly, or route before confirmation', () => {
+  const appSource = read('App.jsx');
+  const searchPlacesCallback = appSource.match(/async search_places\(args = \{\}\) \{([\s\S]*?)\n {4}\},\n {4}async get_route/)?.[1] || '';
+
+  assert.ok(searchPlacesCallback);
+  assert.doesNotMatch(searchPlacesCallback, /setSelectedPlace|setFlyToLocation|drawRoutes|runRouteCalculation|navigateMap/);
+  assert.match(searchPlacesCallback, /return \{ \.\.\.result, places: categoryPlaces \}/);
 });
 
 test('visible app chrome uses undecided generic naming only', () => {

@@ -42,38 +42,28 @@ const THINKING_PHRASES = [
   'Đang tính toán...',
 ]
 
-function getAutoGreeting(personaMode = 'chill', date = new Date()) {
+function getAutoGreeting(date = new Date()) {
   const hour = date.getHours()
   const greetings = {
-    chill: {
-      morning: 'Sáng sớm thoáng á, tranh thủ đi bộ không?',
-      noon: 'Nắng gắt rồi, ở indoor cho lành...',
-      afternoon: 'Chiều rồi, tính đi đâu không?',
-      evening: 'Tối mát rồi, ra ngoài hít thở đi',
-      late: 'Khuya rồi, mai tính tiếp nha',
-    },
-    matday: {
-      morning: 'Sáng rồi đó, dậy coi xong hãy phóng xe nha',
-      noon: 'Trưa nắng muốn khét, kiếm chỗ máy lạnh đi chứ lì gì nữa?',
-      afternoon: 'Chiều bớt gắt rồi, muốn đi đâu thì nói lẹ tôi tính đường',
-      evening: 'Tối mát hơn rồi, đi chill được nhưng né chỗ kẹt xe nha',
-      late: 'Ê, giờ này chưa ngủ à bồ, tính đi đâu quậy?',
-    },
+    morning: 'Sáng sớm thoáng á, bạn muốn đi bộ hay kiếm đồ ăn nhẹ không?',
+    noon: 'Nắng gắt rồi, mình ưu tiên chỗ mát hoặc trong nhà cho dễ chịu nha.',
+    afternoon: 'Chiều rồi, bạn muốn đi đâu mình gợi ý cho gọn.',
+    evening: 'Tối mát hơn rồi, mình tìm chỗ ăn/chill đỡ ngột cho bạn nhé.',
+    late: 'Khuya rồi, nếu vẫn cần ra ngoài mình sẽ chọn tuyến gọn và dễ chịu.',
   }
-  const set = greetings[personaMode] || greetings.chill
-  if (hour >= 6 && hour < 11) return set.morning
-  if (hour >= 11 && hour < 14) return set.noon
-  if (hour >= 14 && hour < 17) return set.afternoon
-  if (hour >= 17 && hour < 22) return set.evening
-  return set.late
+  if (hour >= 6 && hour < 11) return greetings.morning
+  if (hour >= 11 && hour < 14) return greetings.noon
+  if (hour >= 14 && hour < 17) return greetings.afternoon
+  if (hour >= 17 && hour < 22) return greetings.evening
+  return greetings.late
 }
 
 function AgentChat({ appContext, toolCallbacks }) {
   const [input, setInput] = useState('')
   const [isScrolledUp, setIsScrolledUp] = useState(false)
   const [thinkingPhrase, setThinkingPhrase] = useState(THINKING_PHRASES[0])
-  const [personaMode, setPersonaMode] = useState('chill')
-  const autoGreeting = getAutoGreeting(personaMode)
+  const personaMode = 'chill'
+  const autoGreeting = getAutoGreeting()
   const wasLoadingRef = useRef(false)
   const scrollRef = useRef(null)
   const bottomRef = useRef(null)
@@ -125,28 +115,10 @@ function AgentChat({ appContext, toolCallbacks }) {
   }
 
   return (
-    <aside className={`agent-chat ${personaMode === 'matday' ? 'matday-mode' : 'chill-mode'}`} aria-label="Agent">
+    <aside className="agent-chat chill-mode" aria-label="Agent">
       <header className="agent-chat-header">
         <div className="agent-title">
           <strong>Agent</strong>
-        </div>
-        <div className="persona-toggle" role="group" aria-label="Chọn giọng chat">
-          <button
-            className={personaMode === 'chill' ? 'active' : ''}
-            type="button"
-            onClick={() => setPersonaMode('chill')}
-            aria-pressed={personaMode === 'chill'}
-          >
-            Chill
-          </button>
-          <button
-            className={personaMode === 'matday' ? 'active' : ''}
-            type="button"
-            onClick={() => setPersonaMode('matday')}
-            aria-pressed={personaMode === 'matday'}
-          >
-            M?t d?y
-          </button>
         </div>
         <span className="token-pill">{formatTokenEstimate(tokenEstimate)}</span>
       </header>

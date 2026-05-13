@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlacePopupSelection, createSearchPlace } from './placePopupFlow.js';
+import { createPlacePopupSelection, createSearchPlace, routePlaceFromPopup } from './placePopupFlow.js';
 
 test('place marker selection builds popup state without route mutation payload', () => {
   const place = {
@@ -50,4 +50,42 @@ test('search result selection creates a description-first place popup destinatio
 test('invalid destination coordinates are ignored before popup or route handling', () => {
   assert.equal(createPlacePopupSelection({ id: 'bad', lat: 'nope', lng: 106.7 }), null);
   assert.equal(createSearchPlace({ id: 'bad', lat: 10.7, lng: null }), null);
+});
+
+test('popup route action closes popup only after route callback returns a route', async () => {
+  const place = {
+    id: 'quan-bui-original',
+    name: 'Quán Bụi Original',
+    lat: 10.7839,
+    lng: 106.6907,
+  };
+  let closeCount = 0;
+
+  const emptyRoutes = await routePlaceFromPopup(
+    place,
+    async (target) => {
+      assert.equal(target, place);
+      return [];
+    },
+    () => {
+      closeCount += 1;
+    },
+  );
+
+  assert.deepEqual(emptyRoutes, []);
+  assert.equal(closeCount, 0);
+
+  const routes = await routePlaceFromPopup(
+    place,
+    async (target) => {
+      assert.equal(target, place);
+      return [{ id: 'route-to-quan-bui' }];
+    },
+    () => {
+      closeCount += 1;
+    },
+  );
+
+  assert.deepEqual(routes, [{ id: 'route-to-quan-bui' }]);
+  assert.equal(closeCount, 1);
 });

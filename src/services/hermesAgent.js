@@ -9,6 +9,7 @@ const RECOMMENDATION_FLOW_RULES = `LUỒNG GỢI Ý:
 - Khi user hỏi gợi ý chỗ/area ở HCMC, gom sở thích qua nhiều lượt: xanh/mát/yên, cà phê/ăn uống, khoảng cách, quận, thời điểm.
 - Dùng ngữ cảnh địa điểm HCMC và vị trí cố định lat=10.7769,lng=106.7009; không hỏi browser/current location.
 - Trả lời bằng ít nhất 2 gợi ý phù hợp, kèm lý do ngắn gắn với sở thích user.
+- Không in tọa độ lat/lng thô trong câu trả lời trừ khi user hỏi rõ tọa độ.
 - Chưa gọi get_route/navigate_map và chưa vẽ tuyến trong pha gợi ý.
 - Chỉ khi user xác nhận rõ như ok/chốt/đi gợi ý 1/chọn chỗ đó thì mới resolve đúng gợi ý và gọi get_route từ vị trí cố định.`;
 
@@ -372,9 +373,32 @@ function distanceKm(first, second) {
 }
 
 function inferRecommendationPreferences(preferenceText = '') {
+  const wantsFood = /(?:^|\s)an(?:\s|$)/.test(preferenceText)
+    || includesAny(preferenceText, [
+      'doi',
+      'an ko',
+      'an khong',
+      'an uong',
+      'do an',
+      'cho an',
+      'quan an',
+      'nha hang',
+      'mon ',
+      'food',
+      'restaurant',
+      'com ',
+      'pho ',
+      'bun ',
+      'bua ',
+      'trua',
+      'bua toi',
+      'an toi',
+      'snack',
+    ]);
+
   return {
     cafe: includesAny(preferenceText, ['ca phe', 'cafe', 'coffee']),
-    food: includesAny(preferenceText, [' an ', 'mon ', 'food', 'com ', 'bua ', 'trua', 'toi ']),
+    food: wantsFood,
     green: includesAny(preferenceText, ['xanh', 'cay', 'bong', 'mat', 'cong vien', 'di bo', 'di dao', 'shade', 'green']),
     quiet: includesAny(preferenceText, ['yen', 'lang', 'it on', 'nhe', 'chill']),
     indoor: includesAny(preferenceText, ['trong nha', 'may lanh', 'tru nang', 'indoor', 'lam viec']),
@@ -394,14 +418,18 @@ function scoreRecommendationPlace(place, preferences, preferenceText, userLocati
   let score = 0;
 
   if (preferences.cafe && place.type === 'cafe') score += 14;
-  if (preferences.food && place.type === 'restaurant') score += 14;
-  if (preferences.green && ['park', 'greenway'].includes(place.type)) score += 12;
+  if (preferences.food && place.type === 'restaurant') score += 22;
+  if (preferences.food && ['cafe', 'mall'].includes(place.type)) score += 8;
+  if (preferences.food && ['park', 'greenway'].includes(place.type)) score -= 18;
+  if (preferences.green && !preferences.food && ['park', 'greenway'].includes(place.type)) score += 12;
   if (preferences.indoor && ['cafe', 'coworking', 'mall', 'restaurant'].includes(place.type)) score += 8;
   if (preferences.river && includesAny(placeText, ['ven song', 'ven ho', 'kenh', 'ho ', 'gio'])) score += 8;
   if (preferences.quiet && includesAny(placeText, ['yen', 'thoang', 'it', 'nhe', 'chill', 'san vuon'])) score += 7;
-  if (preferences.green && includesAny(placeText, ['xanh', 'cay', 'mat', 'bong', 'cong vien', 'di bo', 'di dao', 'san vuon'])) score += 7;
+  if (preferences.green && includesAny(placeText, ['xanh', 'cay', 'mat', 'bong', 'cong vien', 'di bo', 'di dao', 'san vuon', 'may lanh', 'trong nha', 'tranh nang'])) {
+    score += preferences.food && !['restaurant', 'cafe', 'mall'].includes(place.type) ? 0 : 7;
+  }
   if (preferences.cafe && includesAny(placeText, ['ca phe', 'coffee', 'specialty'])) score += 5;
-  if (preferences.food && includesAny(placeText, ['mon', 'com', 'nha hang', 'quan'])) score += 5;
+  if (preferences.food && includesAny(placeText, ['mon', 'com', 'nha hang', 'quan', 'may lanh', 'trong nha', 'tranh nang', 'san vuon'])) score += 7;
   if (normalizeSearchText(place.district || '') && preferenceText.includes(normalizeSearchText(place.district))) score += 10;
 
   const km = distanceKm(userLocation, place);
@@ -414,10 +442,11 @@ function scoreRecommendationPlace(place, preferences, preferenceText, userLocati
 function buildRecommendationReason(place, preferences, userLocation) {
   const placeText = normalizeSearchText([place.type, ...(place.tags || []), place.description_vi].filter(Boolean).join(' '));
   const reasons = [];
+  if (preferences.food && place.type === 'restaurant') reasons.push('có đồ ăn tiện ghé');
   if (preferences.green && includesAny(placeText, ['xanh', 'cay', 'mat', 'bong', 'cong vien', 'di bo', 'di dao'])) reasons.push('hợp gu xanh/mát');
+  if (preferences.food && includesAny(placeText, ['may lanh', 'trong nha', 'tranh nang', 'san vuon', 'thoang'])) reasons.push('ngồi ăn đỡ nóng hơn');
   if (preferences.quiet && includesAny(placeText, ['yen', 'thoang', 'san vuon', 'it'])) reasons.push('đỡ ồn và thoáng hơn');
   if (preferences.cafe && place.type === 'cafe') reasons.push('đúng mood cà phê');
-  if (preferences.food && place.type === 'restaurant') reasons.push('có đồ ăn tiện ghé');
   if (preferences.indoor && includesAny(placeText, ['trong nha', 'may lanh'])) reasons.push('trú nắng ổn');
   if (preferences.river && includesAny(placeText, ['ven song', 'ven ho', 'kenh', 'gio'])) reasons.push('có khoảng thoáng/gió');
 
@@ -439,8 +468,12 @@ function selectRecommendationPlaces(userMessage = '', history = [], context = {}
   const preferenceText = conversationPreferenceText(userMessage, history);
   const preferences = inferRecommendationPreferences(preferenceText);
   const userLocation = context.userLocation || FIXED_USER_LOCATION;
+  const foodCapablePlaces = preferences.food
+    ? places.filter((place) => ['restaurant', 'cafe', 'mall'].includes(place.type))
+    : [];
+  const candidatePlaces = foodCapablePlaces.length >= 2 ? foodCapablePlaces : places;
 
-  return places
+  return candidatePlaces
     .map((place) => ({
       place,
       score: scoreRecommendationPlace(place, preferences, preferenceText, userLocation),
@@ -455,13 +488,13 @@ function formatRecommendationReply(recommendations = [], userMessage = '', histo
   const preferences = inferRecommendationPreferences(preferenceText);
   const userLocation = context.userLocation || FIXED_USER_LOCATION;
   const locationLabel = context.userLocation?.label || 'quanh Quận 1, Sài Gòn';
-  const locationText = `Tính từ vị trí cố định ${locationLabel} (${userLocation.lat},${userLocation.lng})`;
+  const locationText = `Tính từ vị trí cố định ${locationLabel}`;
   const lines = recommendations.map((place, index) => {
     const reason = buildRecommendationReason(place, preferences, userLocation);
     return `${index + 1}. **${place.name}** (${place.district || 'TP.HCM'}) — ${reason || 'hợp ngữ cảnh bạn vừa nói'}.`;
   });
 
-  return `${locationText} và gu bạn vừa nói, tôi nghiêng về:\n${lines.join('\n')}\nNếu muốn đi, nhắn "đi gợi ý 1" hoặc "ok gợi ý 2"; lúc đó tôi mới vẽ tuyến.`;
+  return `${locationText} và gu bạn vừa nói, mình nghiêng về:\n${lines.join('\n')}\nNếu muốn đi, nhắn "đi gợi ý 1" hoặc "ok gợi ý 2"; lúc đó tôi mới vẽ tuyến.`;
 }
 
 async function tryLocalRecommendationConfirmation(userMessage = '', history = [], callbacks = {}, context = {}) {

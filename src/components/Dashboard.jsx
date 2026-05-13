@@ -40,10 +40,10 @@ function Dashboard({ stations, weather, mapTheme, setMapTheme }) {
       <div className="dashboard-status-strip" aria-label="AQI, thời gian và nhiệt độ">
         <span className={`aqi-badge ${aqiBand}`}>AQI {avgAqi}</span>
         <span className="temperature-chip">
-          {currentTemp === null ? 'Nhiệt độ --' : `${currentTemp}°C`}
+          {currentTemp === null ? 'Nhiệt độ --' : `Nhiệt độ ${currentTemp}°C`}
         </span>
-        <time className="clock">
-          {now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+        <time className="clock" aria-label="Giờ HCMC hiện tại">
+          Giờ HCMC {now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
         </time>
       </div>
       <div className="dashboard-actions">

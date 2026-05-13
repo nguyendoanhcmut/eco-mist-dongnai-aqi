@@ -358,11 +358,60 @@ test('multi-turn recommendation uses fixed location and curated place context wi
     );
 
     assert.equal(callbackCount, 0);
-    assert.match(reply, /10\.7769,106\.7009/);
+    assert.doesNotMatch(reply, /10\.7769\s*,\s*106\.7009/);
     assert.match(reply, /1\.\s+\*\*.+\*\*/);
     assert.match(reply, /2\.\s+\*\*.+\*\*/);
     assert.match(reply, /Okkio Đinh Tiên Hoàng|The Workshop Coffee|Công viên/);
     assert.match(reply, /xanh|mát|yên|cà phê|đi dạo/i);
+    assert.match(reply, /mới vẽ tuyến/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('hungry cool-place recommendation prefers comfortable food and hides raw coordinates before confirmation', async () => {
+  const originalFetch = globalThis.fetch;
+  let routeCallbackCount = 0;
+  let navigateCallbackCount = 0;
+
+  globalThis.fetch = async () => {
+    throw new Error('CLIProxy should not be needed for deterministic food recommendation');
+  };
+
+  const places = [
+    { id: 'pham-ngoc-thach-greenway', name: 'Đường Phạm Ngọc Thạch', type: 'greenway', district: 'Quận 3', lat: 10.7825, lng: 106.6942, tags: ['cây xanh', 'đi bộ', 'nhà thờ'], description_vi: 'Đường rợp bóng cây nối trung tâm với hồ Con Rùa, phù hợp tuyến ngắn mát hơn.' },
+    { ...DESTINATION_B, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'đi bộ', 'trung tâm'], description_vi: 'Mảng xanh lớn ở Quận 1, nên đi sáng sớm hoặc chiều để mát và đỡ bụi.' },
+    { id: 'quan-bui-original', name: 'Quán Bụi Original', type: 'restaurant', district: 'Quận 3', lat: 10.7839, lng: 106.6907, tags: ['cơm Việt', 'đi nhóm', 'máy lạnh'], description_vi: 'Món Việt dễ chọn trong khu nhiều cây, phù hợp ghé ăn rồi đi tiếp qua các tuyến rợp bóng.' },
+    { id: 'propaganda-saigon', name: 'Propaganda Vietnamese Bistro', type: 'restaurant', district: 'Quận 1', lat: 10.7831, lng: 106.6994, tags: ['món Việt', 'trong nhà', 'trung tâm'], description_vi: 'Quán món Việt gần Nhà thờ Đức Bà, hợp ăn trưa tránh nắng và đi bộ ngắn từ lõi trung tâm.' },
+    { id: 'cuc-gach-quan', name: 'Cục Gạch Quán', type: 'restaurant', district: 'Bình Thạnh', lat: 10.7917, lng: 106.7042, tags: ['món Việt', 'sân vườn', 'yên'], description_vi: 'Không gian nhà xưa có cây xanh, hợp bữa tối nhẹ khi muốn tránh các trục xe lớn.' },
+  ];
+
+  try {
+    const reply = await sendHermesMessage(
+      'đói và có chỗ nào mát ăn ko',
+      [],
+      {
+        places,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {
+        async get_route() {
+          routeCallbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+        async navigate_map() {
+          navigateCallbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+      },
+    );
+
+    assert.equal(routeCallbackCount, 0);
+    assert.equal(navigateCallbackCount, 0);
+    assert.doesNotMatch(reply, /\b10\.\d+\s*,\s*106\.\d+\b/);
+    assert.doesNotMatch(reply, /Đường Phạm Ngọc Thạch/);
+    assert.match(reply, /Quán Bụi Original|Propaganda Vietnamese Bistro|Cục Gạch Quán/);
+    assert.match(reply, /ăn|đồ ăn|món|máy lạnh|trong nhà|mát|tránh nắng|sân vườn/i);
     assert.match(reply, /mới vẽ tuyến/i);
   } finally {
     globalThis.fetch = originalFetch;
