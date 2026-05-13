@@ -5,6 +5,32 @@ const TOKEN_LIMIT = 256000;
 const KEEP_VERBATIM = 8;
 const INITIAL_GREETING = { role: 'assistant', content: 'Chào bạn, Agent đây. Muốn đi ăn, cà phê, dạo phố hay tìm đường quanh Sài Gòn thì nhắn tôi một câu.', isInitialGreeting: true };
 
+function normalizeLanguageText(value = '') {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
+}
+
+function isEnglishPrompt(text = '') {
+  const rawText = String(text || '');
+  const normalized = normalizeLanguageText(rawText);
+  const hasVietnameseDiacritics = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(rawText);
+  if (hasVietnameseDiacritics) return false;
+
+  const hasEnglishWords = /\b(?:directions?|route|nearby|recommend|recommendation|suggest|suggestion|quiet|cafe|coffee|park|restaurant|go|with|option|choose|pick|confirm|yes|ok|please|from|to|any)\b/.test(normalized);
+  const hasVietnameseWords = /\b(?:chi|duong|toi|den|cong|vien|quan|goi|y|cho|minh|khong|gan|mat|di|chot)\b/.test(normalized);
+  return hasEnglishWords && !hasVietnameseWords;
+}
+
+function localizedTurnFailureText(userText = '') {
+  return isEnglishPrompt(userText)
+    ? 'Agent hit a connection snag. I cleared this turn, so try again in a moment.'
+    : 'Agent bị khựng kết nối một nhịp. Tôi đã mở lại lượt chat, bạn thử nhắn lại sau nhé.';
+}
+
 function estimateTokensForMessages(messages = []) {
   const chars = messages.reduce((total, message) => total + String(message.content || '').length + String(message.role || '').length + 8, 0);
   return Math.ceil(chars / 4);
@@ -95,7 +121,7 @@ export async function runHermesTurn({
     commitMessages(finalMessages);
     return { sent: true, ok: true, reply };
   } catch (error) {
-    const fallbackReply = `Agent bị lỗi: ${error?.message || 'không rõ nguyên nhân'}. Hỏi lại sau một nhịp nhé.`;
+    const fallbackReply = localizedTurnFailureText(trimmed);
     commitMessages([...getMessages(), { role: 'assistant', content: fallbackReply }]);
     return { sent: true, ok: false, error, reply: fallbackReply };
   } finally {

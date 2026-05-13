@@ -134,16 +134,21 @@ test('runHermesTurn clears busy state and recovers after Agent errors', async ()
   const harness = createTurnHarness({
     async sendHermes(message) {
       requestCount += 1;
-      if (requestCount === 1) throw new Error('network down');
+      if (requestCount === 1) {
+        const error = new Error('network down https://127.0.0.1:8317/v1/chat/completions Bearer sk-secret 10.7769, 106.7009 tool_args {"fromLat":10}');
+        error.stack = 'Error: network down\n    at internal/agent/file.js:10:2';
+        throw error;
+      }
       return `recovered:${message}`;
     },
   });
 
-  const failed = await harness.send('lỗi thử');
+  const failed = await harness.send('suggest a quiet cafe');
   assert.equal(failed.sent, true);
   assert.equal(failed.ok, false);
   assert.equal(harness.busy, false);
-  assert.match(harness.messages.at(-1).content, /Hermes|Agent|lỗi|network/i);
+  assert.match(harness.messages.at(-1).content, /Agent hit a connection snag|try again/i);
+  assert.doesNotMatch(harness.messages.at(-1).content, /network down|https?:\/\/|8317|Bearer|sk-secret|10\.7769|106\.7009|tool_args|fromLat|internal/i);
 
   const recovered = await harness.send('nhắn lại sau lỗi');
   assert.equal(recovered.sent, true);

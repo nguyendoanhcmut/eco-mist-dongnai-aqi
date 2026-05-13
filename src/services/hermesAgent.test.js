@@ -77,6 +77,14 @@ function jsonResponse(data, { ok = true, status = 200 } = {}) {
   };
 }
 
+function assertNoRawFailureLeak(reply) {
+  assert.doesNotMatch(reply, /Failed to fetch|network down|sentinel raw message|stack frame|at internal/i);
+  assert.doesNotMatch(reply, /https?:\/\/|\/v1\/chat\/completions|8317/);
+  assert.doesNotMatch(reply, /Bearer|sk-[A-Za-z0-9]|token|secret/i);
+  assert.doesNotMatch(reply, /\b10\.\d{3,}\s*,\s*106\.\d{3,}\b/);
+  assert.doesNotMatch(reply, /tool[_\s-]?args|get_route|fromLat|fromLng|toLat|toLng/i);
+}
+
 test('Agent visible route and recommendation replies have no local canned source branches', () => {
   const source = readFileSync(new URL('./hermesAgent.js', import.meta.url), 'utf8');
 
@@ -131,6 +139,249 @@ test('Agent persona prompt does not force Vietnamese for English route or recomm
 
   assert.doesNotMatch(source, /Trả lời bằng tiếng Việt/);
   assert.match(source, /ngôn ngữ.*user|user.*ngôn ngữ/i);
+});
+
+test('English recommendation and confirmation prompts keep Hermes-visible replies in English', async () => {
+  const originalFetch = globalThis.fetch;
+  const selectedCafe = {
+    id: 'okkio-dinh-tien-hoang',
+    name: 'Okkio Đinh Tiên Hoàng',
+    type: 'cafe',
+    district: 'Quận 3',
+    lat: 10.7868,
+    lng: 106.6960,
+    tags: ['quiet', 'specialty', 'green'],
+    description_vi: 'Không gian nhỏ gần các đường nhiều bóng cây.',
+  };
+  let phase = 'recommendation';
+  let requestCount = 0;
+  let routeCallbackArgs = null;
+
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    const body = JSON.parse(options.body);
+    requestCount += 1;
+    const systemPrompt = body.messages.find((message) => message.role === 'system')?.content || '';
+
+    if (phase === 'recommendation') {
+      assert.match(systemPrompt, /Detected user language:\s*English/);
+      assert.match(systemPrompt, /Reply in English/);
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: 'I’d keep it quiet with two cafe options:\n1. **Okkio Đinh Tiên Hoàng** — calmer seating near greener streets.\n2. **The Workshop Coffee** — indoor, focused, easy to sit longer.\nPick option 1 when you want me to draw the route.',
+          },
+        }],
+      });
+    }
+
+    assert.match(systemPrompt, /Detected user language:\s*English/);
+    assert.match(systemPrompt, /Reply in English/);
+    if (requestCount === 2) {
+      assert.equal(body.messages.some((message) => String(message.content || '').includes('Pick option 1')), true);
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{
+              id: 'call-route-english-confirmation',
+              type: 'function',
+              function: {
+                name: 'get_route',
+                arguments: JSON.stringify({ placeName: selectedCafe.name, preference: 'coolest' }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Option 1 is set. I put one practical estimated-cool route to Okkio on the map.',
+        },
+      }],
+    });
+  };
+
+  try {
+    const recommendationReply = await sendHermesMessage(
+      'suggest a quiet cafe',
+      [],
+      {
+        places: [selectedCafe],
+        activeOrigin: GPS_ORIGIN,
+        placeRegistry: [GPS_ORIGIN, selectedCafe],
+      },
+      {
+        async get_route() {
+          throw new Error('route should not run before confirmation');
+        },
+      },
+    );
+
+    assert.match(recommendationReply, /quiet|cafe|Pick option 1/i);
+    assert.doesNotMatch(recommendationReply, /chưa vẽ|mình|tuyến mát|bạn chọn/i);
+
+    phase = 'confirmation';
+    const confirmationReply = await sendHermesMessage(
+      'go with option 1',
+      [
+        { role: 'user', content: 'suggest a quiet cafe' },
+        { role: 'assistant', content: recommendationReply },
+      ],
+      {
+        places: [selectedCafe],
+        activeOrigin: GPS_ORIGIN,
+        placeRegistry: [GPS_ORIGIN, selectedCafe],
+        routes: [],
+      },
+      {
+        async get_route(args) {
+          routeCallbackArgs = args;
+          return { routes: [routeFor(selectedCafe)], selectedPlace: selectedCafe, preference: args.preference };
+        },
+      },
+    );
+
+    assert.equal(routeCallbackArgs.placeName, selectedCafe.name);
+    assert.equal(routeCallbackArgs.fromLat, GPS_ORIGIN.lat);
+    assert.equal(routeCallbackArgs.fromLng, GPS_ORIGIN.lng);
+    assert.match(confirmationReply, /Option 1|estimated-cool route|Okkio/i);
+    assert.doesNotMatch(confirmationReply, /Đã chốt|Đã tính tuyến|Bản đồ đã cập nhật|tuyến mát/i);
+    assert.doesNotMatch(confirmationReply, /\b10\.\d{3,}\s*,\s*106\.\d{3,}\b/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Vietnamese recommendation and confirmation prompts remain Vietnamese', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  let routeCallbackArgs = null;
+
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    const body = JSON.parse(options.body);
+    requestCount += 1;
+    const systemPrompt = body.messages.find((message) => message.role === 'system')?.content || '';
+    assert.match(systemPrompt, /Detected user language:\s*Vietnamese/);
+    assert.match(systemPrompt, /Trả lời bằng tiếng Việt/);
+
+    if (requestCount === 1) {
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: 'Có hai công viên ổn quanh đây:\n1. **Công viên Tao Đàn** — nhiều cây, dễ đi dạo.\n2. **Công viên Lê Văn Tám** — yên hơn một chút.\nChốt chỗ nào thì tôi mới vẽ tuyến.',
+          },
+        }],
+      });
+    }
+
+    if (requestCount === 2) {
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{
+              id: 'call-route-vietnamese-confirmation',
+              type: 'function',
+              function: {
+                name: 'get_route',
+                arguments: JSON.stringify({ placeName: DESTINATION_B.name, preference: 'coolest' }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Chốt Tao Đàn nhé. Tôi đã đặt một tuyến mát ước tính gọn trên bản đồ.',
+        },
+      }],
+    });
+  };
+
+  try {
+    const recommendationReply = await sendHermesMessage(
+      'có công viên nào ổn không?',
+      [],
+      {
+        places: [DESTINATION_A, DESTINATION_B],
+        activeOrigin: GPS_ORIGIN,
+        placeRegistry: [GPS_ORIGIN, DESTINATION_A, DESTINATION_B],
+      },
+      {},
+    );
+
+    assert.match(recommendationReply, /công viên|Chốt chỗ nào|vẽ tuyến/i);
+    assert.doesNotMatch(recommendationReply, /Option|estimated-cool|pick/i);
+
+    const confirmationReply = await sendHermesMessage(
+      'chốt chỗ đó',
+      [
+        { role: 'user', content: 'có công viên nào ổn không?' },
+        { role: 'assistant', content: recommendationReply },
+      ],
+      {
+        places: [DESTINATION_A, DESTINATION_B],
+        activeOrigin: GPS_ORIGIN,
+        placeRegistry: [GPS_ORIGIN, DESTINATION_A, DESTINATION_B],
+        routes: [],
+      },
+      {
+        async get_route(args) {
+          routeCallbackArgs = args;
+          return { routes: [routeFor(DESTINATION_B)], selectedPlace: DESTINATION_B, preference: args.preference };
+        },
+      },
+    );
+
+    assert.equal(routeCallbackArgs.placeName, DESTINATION_B.name);
+    assert.match(confirmationReply, /Chốt|tuyến mát ước tính|bản đồ/i);
+    assert.doesNotMatch(confirmationReply, /Option 1|estimated-cool route|set/i);
+    assert.doesNotMatch(confirmationReply, /\b10\.\d{3,}\s*,\s*106\.\d{3,}\b/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Agent network fallback text is localized and hides raw failure details', async () => {
+  const originalFetch = globalThis.fetch;
+  const sentinelError = new Error('sentinel raw message https://127.0.0.1:8317/v1/chat/completions Bearer sk-test-secret 10.7769, 106.7009 tool_args {"fromLat":10.1}');
+  sentinelError.stack = 'Error: sentinel raw message\n    at internal/agent/file.js:10:2';
+
+  globalThis.fetch = async () => {
+    throw sentinelError;
+  };
+
+  try {
+    const englishReply = await sendHermesMessage(
+      'suggest a quiet cafe',
+      [],
+      { weather: { aqi: 51, temp: 31 }, places: RESTAURANT_RECOMMENDATION_PLACES },
+      {},
+    );
+    assert.match(englishReply, /Agent hit a connection snag|try again/i);
+    assert.doesNotMatch(englishReply, /CLIProxy|ngủ quên|lỗi không rõ/i);
+    assertNoRawFailureLeak(englishReply);
+
+    const vietnameseReply = await sendHermesMessage(
+      'có công viên nào ổn không?',
+      [],
+      { weather: { aqi: 51, temp: 31 }, places: [DESTINATION_A, DESTINATION_B] },
+      {},
+    );
+    assert.match(vietnameseReply, /Agent bị khựng kết nối|thử nhắn lại/i);
+    assert.doesNotMatch(vietnameseReply, /CLIProxy|Failed to fetch|sentinel/i);
+    assertNoRawFailureLeak(vietnameseReply);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('executeToolCall get_route dispatches direct App callback with empty context routes', async () => {
@@ -275,7 +526,8 @@ test('sendHermesMessage does not synthesize local route replies when CLIProxy is
     );
 
     assert.equal(callbackCount, 0);
-    assert.match(reply, /CLIProxy đang ngủ quên|Failed to fetch|Hỏi lại/i);
+    assert.match(reply, /Agent bị khựng kết nối|thử nhắn lại/i);
+    assertNoRawFailureLeak(reply);
     assert.doesNotMatch(reply, /Đã tính tuyến|Bản đồ đã cập nhật tuyến này|1\.4 km|8 phút|81\/100/);
   } finally {
     globalThis.fetch = originalFetch;
@@ -1117,7 +1369,8 @@ test('recommendation prompt with CLIProxy unavailable returns honest failure wit
 
     assert.equal(routeCallbackCount, 0);
     assert.equal(navigateCallbackCount, 0);
-    assert.match(reply, /CLIProxy|fetch|ngủ quên|Hỏi lại|thử lại|network/i);
+    assert.match(reply, /Agent bị khựng kết nối|thử nhắn lại/i);
+    assertNoRawFailureLeak(reply);
     assert.doesNotMatch(reply, /Quán Bụi Original|Propaganda Vietnamese Bistro|Cục Gạch Quán/);
     assert.doesNotMatch(reply, /Đường Phạm Ngọc Thạch/);
     assert.doesNotMatch(reply, /1\.\s+\*\*.+\*\*/);

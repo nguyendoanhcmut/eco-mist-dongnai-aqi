@@ -181,7 +181,7 @@ function detectUserLanguage(message = '') {
   const normalized = normalizeSearchText(rawText);
   const hasVietnameseDiacritics = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(rawText);
   const hasVietnameseFunctionWords = /\b(?:chi|duong|toi|den|cong|vien|quan|goi|y|cho|minh|khong|gan|mat|di|chot)\b/.test(normalized);
-  const hasEnglishRouteWords = /\b(?:directions?|route|nearby|recommend|recommendation|decent|park|university|please|from|to|any)\b/i.test(rawText);
+  const hasEnglishRouteWords = /\b(?:directions?|route|nearby|recommend|recommendation|suggest|suggestion|quiet|cafe|coffee|decent|park|restaurant|university|go|with|option|choose|pick|confirm|yes|ok|please|from|to|any)\b/i.test(rawText);
 
   if (hasVietnameseDiacritics || (hasVietnameseFunctionWords && !hasEnglishRouteWords)) {
     return { code: 'vi', label: 'Vietnamese', replyDirective: 'Trả lời bằng tiếng Việt.' };
@@ -233,7 +233,7 @@ Ngữ cảnh app hiện tại:
 ${contextText || 'Chưa có dữ liệu, trả lời thật thà.'}`;
 }
 
-function localizedFallbackText(key, userLanguage, context = {}, error = null) {
+function localizedFallbackText(key, userLanguage, context = {}) {
   const isEnglish = userLanguage.code === 'en';
   const weather = context.weather
     ? `AQI ${context.weather.aqi}, ${context.weather.temp}°C`
@@ -259,8 +259,8 @@ function localizedFallbackText(key, userLanguage, context = {}, error = null) {
 
   if (key === 'proxyError') {
     return isEnglish
-      ? `CLIProxy is still waking up: ${error?.message || 'unknown error'}. Current data: ${weather}. Try again in a moment.`
-      : `CLIProxy đang ngủ quên: ${error?.message || 'lỗi không rõ'}. Dữ liệu hiện có: ${weather}. Hỏi lại sau một nhịp nhé.`;
+      ? `Agent hit a connection snag. I cleared this turn, so try again in a moment. Current data: ${weather}.`
+      : `Agent bị khựng kết nối một nhịp. Tôi đã mở lại lượt chat, bạn thử nhắn lại sau nhé. Dữ liệu hiện có: ${weather}.`;
   }
 
   return isEnglish ? 'Try again in a moment.' : 'Thử lại giúp tôi nhé.';
@@ -593,7 +593,7 @@ export async function sendHermesMessage(userMessage, history = [], context = {},
     }
 
     return sanitizeVisibleReply(localizedFallbackText('unresolved', userLanguage, context), userMessage);
-  } catch (error) {
-    return sanitizeVisibleReply(localizedFallbackText('proxyError', userLanguage, context, error), userMessage);
+  } catch {
+    return sanitizeVisibleReply(localizedFallbackText('proxyError', userLanguage, context), userMessage);
   }
 }
