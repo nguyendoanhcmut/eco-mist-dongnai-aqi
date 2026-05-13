@@ -2,10 +2,10 @@ export const ROUTE_SOURCE_ID = 'route-best';
 export const ROUTE_LAYER_ID = 'route-best';
 
 const ROUTE_PAINT = {
-  'line-color': '#c5a55a',
-  'line-width': 6,
-  'line-opacity': 0.92,
-  'line-blur': 0.15,
+  'line-color': '#34d399',
+  'line-width': 6.5,
+  'line-opacity': 0.96,
+  'line-blur': 0.08,
 };
 
 const ROUTE_LAYOUT = {

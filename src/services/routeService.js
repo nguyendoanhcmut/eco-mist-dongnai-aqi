@@ -13,6 +13,8 @@ const ENRICHMENT_TIMEOUT_MS = 3200;
 const ROUTE_TOTAL_TIMEOUT_MS = 4400;
 const COOL_CANDIDATE_COUNT = 2;
 const COOL_DETOUR_MAX_RATIO = 1.35;
+const ROUTE_PRIMARY_COLOR = '#34d399';
+const ROUTE_CANDIDATE_COLORS = [ROUTE_PRIMARY_COLOR, '#6ee7b7'];
 
 const DEFAULT_ENVIRONMENT = {
   avgTemp: 32,
@@ -234,7 +236,7 @@ function createFallbackRoute(id, label, from, to, preference, routeFactor, varia
   return {
     id,
     label,
-    color: '#c5a55a',
+    color: ROUTE_PRIMARY_COLOR,
     geometry: { type: 'LineString', coordinates: buildFallbackCoordinates(from, to, preference, variant) },
     duration,
     distance,
@@ -294,12 +296,11 @@ function compareCoolRoutes(first, second) {
 
 function withCoolCandidateMetadata(route, index, baseline) {
   const labels = ['Tuyến mát nhiều bóng cây', 'Tuyến xanh dịu hơn'];
-  const colors = ['#22c55e', '#38bdf8'];
   return {
     ...withDetourRatio(route, baseline),
     id: `cool-candidate-${index + 1}`,
     label: labels[index] || `Tuyến mát ${index + 1}`,
-    color: colors[index] || '#22c55e',
+    color: ROUTE_CANDIDATE_COLORS[index] || ROUTE_PRIMARY_COLOR,
     preference: 'coolest',
     mode: 'cool-candidate'
   };
@@ -398,7 +399,7 @@ function createOsrmRoute(route, index) {
   return {
     id: index === 0 ? 'fastest' : 'coolest',
     label: index === 0 ? 'Tuyến nhanh' : 'Tuyến mát',
-    color: '#c5a55a',
+    color: ROUTE_PRIMARY_COLOR,
     geometry,
     duration,
     distance,
