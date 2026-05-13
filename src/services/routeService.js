@@ -353,9 +353,9 @@ function pickRouteCandidateRoutes(routes) {
     .map((route) => withDetourRatio(route, baseline))
     .filter(isWithinDetourGuard)
     .sort(compareCoolRoutes);
-  const coolest = coolCandidates[0] || fastest;
+  const coolest = coolCandidates[0];
 
-  return [fastestOption, withRouteCandidateMetadata(coolest, 'coolest', baseline)];
+  return coolest ? [fastestOption, withRouteCandidateMetadata(coolest, 'coolest', baseline)] : [fastestOption];
 }
 
 async function buildFallbackRoutePool(toLat, toLng, fromLat = USER_LOCATION.lat, fromLng = USER_LOCATION.lng, { deadline } = {}) {

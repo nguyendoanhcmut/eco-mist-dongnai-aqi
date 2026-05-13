@@ -290,7 +290,7 @@ test('popup route candidate mode keeps the cool choice inside the detour guard',
   }
 });
 
-test('popup route candidate mode clones one valid OSRM road route into fastest and cool estimate options', async () => {
+test('popup route candidate mode returns only fastest when OSRM has one valid road route', async () => {
   const onlyRoadRoute = [[ORIGIN.lng, ORIGIN.lat], [106.704, 10.779], [106.707, 10.782], [DESTINATION.lng, DESTINATION.lat]];
   const restoreFetch = installFetch(async (url) => {
     const href = String(url);
@@ -316,14 +316,45 @@ test('popup route candidate mode clones one valid OSRM road route into fastest a
       { candidateMode: 'cool' },
     );
 
-    assert.equal(routes.length, 2);
+    assert.equal(routes.length, 1);
     assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
-    assertPopupRoadOption(routes[1], { label: 'Tuyến mát ước tính', preference: 'coolest' });
     assert.deepEqual(routes[0].geometry.coordinates, onlyRoadRoute);
-    assert.deepEqual(routes[1].geometry.coordinates, onlyRoadRoute);
-    assert.notEqual(routes[0].id, routes[1].id);
-    assert.equal(routes[1].geometry.coordinates.length > 2, true);
     assert.equal(routes.some((route) => route.source === 'fallback'), false);
+    assert.equal(routes.some((route) => route.label === 'Tuyến mát ước tính'), false);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('popup route candidate mode skips cool option when best cool geometry duplicates fastest', async () => {
+  const duplicatedRoadRoute = [[ORIGIN.lng, ORIGIN.lat], [106.704, 10.779], [106.707, 10.782], [DESTINATION.lng, DESTINATION.lat]];
+  const restoreFetch = installFetch(async (url) => {
+    const href = String(url);
+    if (href.includes('/route/v1/driving/')) {
+      return osrmResponse([
+        osrmRoute({ coordinates: duplicatedRoadRoute, duration: 700, distance: 2400 }),
+        osrmRoute({ coordinates: duplicatedRoadRoute, duration: 720, distance: 2450 }),
+      ]);
+    }
+    if (href.includes('air-quality-api.open-meteo.com')) return weatherResponse().air;
+    if (href.includes('api.open-meteo.com')) return weatherResponse().weather;
+    return jsonResponse({ elements: [{ type: 'count', tags: { total: '2' } }] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(
+      DESTINATION.lat,
+      DESTINATION.lng,
+      ORIGIN.lat,
+      ORIGIN.lng,
+      'coolest',
+      { candidateMode: 'cool' },
+    );
+
+    assert.equal(routes.length, 1);
+    assertPopupRoadOption(routes[0], { label: 'Tuyến nhanh nhất', preference: 'fastest' });
+    assert.deepEqual(routes[0].geometry.coordinates, duplicatedRoadRoute);
+    assert.equal(routes.some((route) => route.label === 'Tuyến mát ước tính'), false);
   } finally {
     restoreFetch();
   }

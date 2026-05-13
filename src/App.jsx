@@ -483,7 +483,10 @@ function App() {
           flyToTarget={flyToLocation}
         />
         {routeCandidates.length > 0 && (
-          <section className="route-candidates-panel" aria-label="Gợi ý tuyến nhanh và mát">
+          <section
+            className="route-candidates-panel"
+            aria-label={routeCandidates.length > 1 ? 'Gợi ý tuyến nhanh và mát' : 'Gợi ý tuyến nhanh nhất'}
+          >
             <div className="route-candidates-title">Chọn tuyến đường</div>
             <div className="route-candidates-list">
               {routeCandidates.map((candidate, index) => {

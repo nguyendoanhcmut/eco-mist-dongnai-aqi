@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AGENT_TOOLS, executeToolCall, sendHermesMessage } from './hermesAgent.js';
-import { normalizeRouteText } from './routeContract.js';
 
 const DESTINATION_A = {
   id: 'le-van-tam-park',
@@ -330,12 +329,19 @@ test('sendHermesMessage includes fixed location and curated HCMC place metadata 
   }
 });
 
-test('multi-turn recommendation uses fixed location and curated place context without route calls', async () => {
+test('multi-turn recommendation uses LLM-provided place suggestions without route calls', async () => {
   const originalFetch = globalThis.fetch;
   let callbackCount = 0;
 
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic recommendation flow');
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Mình sẽ gợi ý nhẹ, chưa vẽ tuyến nhé:\n1. **Okkio Đinh Tiên Hoàng** — xanh/yên, hợp cà phê sau khi đi dạo.\n2. **The Workshop Coffee** — trong nhà, gần trung tâm và dễ ngồi nghỉ.\nBạn chọn chỗ nào thì nói "đi gợi ý 1", mình mới vẽ tuyến.',
+        },
+      }],
+    });
   };
 
   const places = [
@@ -377,13 +383,40 @@ test('multi-turn recommendation uses fixed location and curated place context wi
   }
 });
 
-test('hungry cool-place recommendation prefers comfortable food and hides raw coordinates before confirmation', async () => {
+test('LLM food recommendation hides raw coordinates before confirmation', async () => {
   const originalFetch = globalThis.fetch;
   let routeCallbackCount = 0;
   let navigateCallbackCount = 0;
+  let searchCallbackCount = 0;
+  let requestCount = 0;
 
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic food recommendation');
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    requestCount += 1;
+    if (requestCount === 1) {
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{
+              id: 'call-search-restaurants',
+              type: 'function',
+              function: {
+                name: 'search_places',
+                arguments: JSON.stringify({ category: 'restaurant', radius: 2600 }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Có vài chỗ ăn mát để bạn cân nhắc, chưa vẽ tuyến:\n1. **Quán Bụi Original** — món Việt, có máy lạnh.\n2. **Propaganda Vietnamese Bistro** — trong nhà, hợp tránh nắng.\nNếu ưng chỗ nào thì nhắn "đi gợi ý 1", mình mới vẽ tuyến.',
+        },
+      }],
+    });
   };
 
   const places = RESTAURANT_RECOMMENDATION_PLACES;
@@ -397,6 +430,11 @@ test('hungry cool-place recommendation prefers comfortable food and hides raw co
         userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
       },
       {
+        async search_places(args) {
+          searchCallbackCount += 1;
+          assert.equal(args.category, 'restaurant');
+          return { ok: true, places };
+        },
         async get_route() {
           routeCallbackCount += 1;
           return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
@@ -408,6 +446,7 @@ test('hungry cool-place recommendation prefers comfortable food and hides raw co
       },
     );
 
+    assert.equal(searchCallbackCount, 1);
     assert.equal(routeCallbackCount, 0);
     assert.equal(navigateCallbackCount, 0);
     assert.doesNotMatch(reply, /\b10\.\d+\s*,\s*106\.\d+\b/);
@@ -422,13 +461,13 @@ test('hungry cool-place recommendation prefers comfortable food and hides raw co
   }
 });
 
-test('plain nearby restaurant query avoids hungry cool canned wording and waits for confirmation', async () => {
+test('recommendation prompt with CLIProxy unavailable returns honest failure without canned list', async () => {
   const originalFetch = globalThis.fetch;
   let routeCallbackCount = 0;
   let navigateCallbackCount = 0;
 
   globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic restaurant recommendation');
+    throw new Error('Failed to fetch');
   };
 
   try {
@@ -451,15 +490,81 @@ test('plain nearby restaurant query avoids hungry cool canned wording and waits 
       },
     );
 
-    const normalizedReply = normalizeRouteText(reply);
     assert.equal(routeCallbackCount, 0);
     assert.equal(navigateCallbackCount, 0);
-    assert.match(reply, /nhà hàng/i);
-    assert.match(reply, /Quán Bụi Original|Propaganda Vietnamese Bistro|Cục Gạch Quán/);
+    assert.match(reply, /CLIProxy|fetch|ngủ quên|Hỏi lại|thử lại|network/i);
+    assert.doesNotMatch(reply, /Quán Bụi Original|Propaganda Vietnamese Bistro|Cục Gạch Quán/);
     assert.doesNotMatch(reply, /Đường Phạm Ngọc Thạch/);
+    assert.doesNotMatch(reply, /1\.\s+\*\*.+\*\*/);
     assert.doesNotMatch(reply, /\b10\.\d+\s*,\s*106\.\d+\b/);
-    assert.doesNotMatch(normalizedReply, /nghe ban dang doi|ngoi mat\/de chiu|ngoi mat|de chiu|(?:^|\s)doi(?:\s|$)|(?:^|\s)xanh(?:\s|$)|(?:^|\s)mat(?:\s|$)/);
-    assert.match(reply, /mới vẽ tuyến/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('normal nearby restaurant query can return LLM-provided suggestions through search tool flow', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  let searchCallbackCount = 0;
+  let routeCallbackCount = 0;
+
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    requestCount += 1;
+    if (requestCount === 1) {
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{
+              id: 'call-search-nearby-restaurants',
+              type: 'function',
+              function: {
+                name: 'search_places',
+                arguments: JSON.stringify({ category: 'restaurant', radius: 2600 }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Có vài nhà hàng gần bạn, mình chưa vẽ tuyến nhé:\n1. **Quán Bụi Original** — món Việt dễ chọn.\n2. **Propaganda Vietnamese Bistro** — trong nhà, gần trung tâm.\nBạn thích chỗ nào thì nhắn "đi gợi ý 1".',
+        },
+      }],
+    });
+  };
+
+  try {
+    const reply = await sendHermesMessage(
+      'ở gần t có nhà hàng nào ko',
+      [],
+      {
+        places: RESTAURANT_RECOMMENDATION_PLACES,
+        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
+      },
+      {
+        async search_places(args) {
+          searchCallbackCount += 1;
+          assert.equal(args.category, 'restaurant');
+          return { ok: true, places: RESTAURANT_RECOMMENDATION_PLACES };
+        },
+        async get_route() {
+          routeCallbackCount += 1;
+          return { routes: [routeFor(DESTINATION_A)], selectedPlace: DESTINATION_A };
+        },
+      },
+    );
+
+    assert.equal(requestCount, 2);
+    assert.equal(searchCallbackCount, 1);
+    assert.equal(routeCallbackCount, 0);
+    assert.match(reply, /Quán Bụi Original|Propaganda Vietnamese Bistro/);
+    assert.match(reply, /nhà hàng/i);
+    assert.doesNotMatch(reply, /\b10\.\d+\s*,\s*106\.\d+\b/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -474,19 +579,9 @@ test('confirmation of nearby restaurant recommendation routes selected restauran
   };
 
   try {
-    const recommendation = await sendHermesMessage(
-      'ở gần t có nhà hàng nào ko',
-      [],
-      {
-        places: RESTAURANT_RECOMMENDATION_PLACES,
-        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
-      },
-      {},
-    );
-    const selectedName = recommendation.match(/1\.\s+\*\*([^*]+)\*\*/)?.[1];
-    const selectedPlace = RESTAURANT_RECOMMENDATION_PLACES.find((place) => place.name === selectedName);
+    const selectedPlace = RESTAURANT_RECOMMENDATION_PLACES.find((place) => place.name === 'Quán Bụi Original');
     assert.ok(selectedPlace);
-    assert.equal(selectedPlace.type, 'restaurant');
+    const recommendation = `Gợi ý nhà hàng gần bạn:\n1. **${selectedPlace.name}** — món Việt, dễ ghé.\n2. **Propaganda Vietnamese Bistro** — trong nhà, gần trung tâm.\nNhắn "đi gợi ý 1" nếu muốn mình vẽ tuyến.`;
 
     const reply = await sendHermesMessage(
       'đi gợi ý 1',
@@ -520,12 +615,19 @@ test('confirmation of nearby restaurant recommendation routes selected restauran
   }
 });
 
-test('recommendation reply sanitizes coordinate-bearing userLocation labels', async () => {
+test('LLM recommendation reply sanitizes raw coordinates from visible output', async () => {
   const originalFetch = globalThis.fetch;
   let routeCallbackCount = 0;
 
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic recommendation');
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Quanh vị trí hiện tại có **Quán Bụi Original** (10.7839, 106.6907) khá hợp để ăn mát, có máy lạnh/trong nhà. Nếu muốn đi thì nhắn "đi gợi ý 1".',
+        },
+      }],
+    });
   };
 
   const places = [
@@ -555,6 +657,7 @@ test('recommendation reply sanitizes coordinate-bearing userLocation labels', as
     );
 
     assert.equal(routeCallbackCount, 0);
+    assert.doesNotMatch(reply, /\b10\.7839\s*,\s*106\.6907\b/);
     assert.doesNotMatch(reply, /\b10\.7769\s*,\s*106\.7009\b/);
     assert.doesNotMatch(reply, /\(10\.7769,106\.7009\)/);
     assert.doesNotMatch(reply, /Tính từ vị trí cố định|vị trí cố định/i);
@@ -569,8 +672,15 @@ test('too-vague recommendation prompt asks a friendly clarification without rout
   const originalFetch = globalThis.fetch;
   let routeCallbackCount = 0;
 
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic clarification');
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Bạn muốn ưu tiên ăn, cà phê, đi dạo xanh mát hay chỗ trong nhà mát hơn?',
+        },
+      }],
+    });
   };
 
   const places = [
@@ -620,18 +730,9 @@ test('confirmation of Agent recommendation routes from fixed origin to selected 
   ];
 
   try {
-    const recommendation = await sendHermesMessage(
-      'Gợi ý chỗ xanh yên gần tôi để đi bộ nhẹ',
-      [],
-      {
-        places,
-        userLocation: { lat: 10.7769, lng: 106.7009, label: 'Bạn đang ở quanh Quận 1, Sài Gòn' },
-      },
-      {},
-    );
-    const selectedName = recommendation.match(/1\.\s+\*\*([^*]+)\*\*/)?.[1];
-    const selectedPlace = places.find((place) => place.name === selectedName);
+    const selectedPlace = places.find((place) => place.name === 'Okkio Đinh Tiên Hoàng');
     assert.ok(selectedPlace);
+    const recommendation = `Gợi ý xanh/yên gần bạn:\n1. **${selectedPlace.name}** — cà phê yên, hợp nghỉ chân.\n2. **Công viên Lê Văn Tám** — nhiều cây, dễ đi dạo.\nNhắn "đi gợi ý 1" nếu muốn mình vẽ tuyến.`;
 
     const reply = await sendHermesMessage(
       'đi gợi ý 1',
@@ -669,9 +770,20 @@ test('confirmation of Agent recommendation routes from fixed origin to selected 
 test('follow-up preference mentioning đi dạo does not confirm or draw a route', async () => {
   const originalFetch = globalThis.fetch;
   let callbackCount = 0;
+  let requestCount = 0;
 
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic recommendation follow-up');
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    requestCount += 1;
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: requestCount === 1
+            ? 'Gợi ý ban đầu:\n1. **Công viên Lê Văn Tám** — xanh, yên.\n2. **Công viên Tao Đàn** — trung tâm, rợp cây.\nBạn chọn thì mình mới vẽ tuyến.'
+            : 'Nếu thêm cà phê/đi dạo nhẹ thì cân nhắc:\n1. **Okkio Đinh Tiên Hoàng** — cà phê yên, gần khu trung tâm.\n2. **Công viên Lê Văn Tám** — đi dạo nhẹ, nhiều cây.\nMình chưa vẽ tuyến cho tới khi bạn chốt.',
+        },
+      }],
+    });
   };
 
   const places = [
