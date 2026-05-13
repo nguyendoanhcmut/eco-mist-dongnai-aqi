@@ -1,6 +1,6 @@
 import { API_CONFIG } from '../config.js';
 import { PROMPT_CHILL, PROMPT_MATDAY } from '../airdebtData.js';
-import { normalizeRoutePreference, normalizeRouteText, normalizeRouteToolArgs } from './routeContract.js';
+import { normalizeRouteText, normalizeRouteToolArgs } from './routeContract.js';
 
 const MEMORY_KEY = 'mapmat_memory';
 const MAX_TOOL_ROUNDS = 3;
@@ -213,26 +213,6 @@ function normalizeSearchText(value = '') {
   return normalizeRouteText(value);
 }
 
-function isRouteIntent(message = '') {
-  const normalized = normalizeSearchText(message);
-  return [
-    'tim duong',
-    'chi duong',
-    'dan duong',
-    'duong di',
-    'directions',
-    'direction',
-    'route',
-  ].some((keyword) => normalized.includes(keyword));
-}
-
-function routePreferenceFromMessage(message = '') {
-  const normalized = normalizeSearchText(message);
-  if (includesAny(normalized, ['nhanh', 'fastest', 'quickest', 'shortest'])) return 'fastest';
-  if (normalizeRoutePreference(normalized) === 'coolest') return 'coolest';
-  return 'coolest';
-}
-
 function includesAny(text = '', keywords = []) {
   return keywords.some((keyword) => text.includes(keyword));
 }
@@ -314,156 +294,6 @@ function findPlaceMention(message = '', context = {}) {
     .filter((place) => place?.name)
     .sort((first, second) => String(second.name).length - String(first.name).length)
     .find((place) => placeMatchesRouteQuery(place, normalized, destinationText)) || null;
-}
-
-function placeMentionAliases(place = {}) {
-  const normalizedName = normalizeSearchText(place.name || '');
-  const withoutCommonType = normalizedName
-    .replace(/^(cong vien|quan|cafe|ca phe|duong|hem|truc xanh)\s+/, '')
-    .trim();
-  return [normalizedName, withoutCommonType]
-    .filter((alias, index, aliases) => alias && alias.length >= 4 && aliases.indexOf(alias) === index)
-    .sort((first, second) => second.length - first.length);
-}
-
-function findRecommendedPlaceMention(message = '', recommendations = []) {
-  const normalized = normalizeSearchText(message);
-  return recommendations
-    .filter((place) => place?.name)
-    .map((place) => ({
-      place,
-      index: placeMentionAliases(place)
-        .map((alias) => normalized.indexOf(alias))
-        .filter((matchIndex) => matchIndex >= 0)
-        .sort((first, second) => first - second)[0] ?? -1,
-    }))
-    .filter(({ index }) => index >= 0)
-    .sort((first, second) => first.index - second.index || String(second.place.name).length - String(first.place.name).length)[0]?.place || null;
-}
-
-function formatLocalRouteReply(routeResult = {}, fallbackPlace = null, preference = 'fastest') {
-  const route = routeResult.routes?.[0];
-  if (!route) return null;
-
-  const destinationName = routeResult.selectedPlace?.name || fallbackPlace?.name || 'điểm đến';
-  const effectivePreference = normalizeRoutePreference(route.preference || routeResult.preference || preference);
-  const routeLabel = normalizeSearchText(route.label || '');
-  const preferenceLabel = effectivePreference === 'coolest' && !routeLabel.includes('nhanh') ? 'mát' : 'nhanh/thực tế';
-  const distance = route.distanceText || `${Math.round((route.distance || 0) / 100) / 10} km`;
-  const duration = route.durationText || `${Math.round((route.duration || 0) / 60)} phút`;
-  const comfort = Number.isFinite(Number(route.comfortScore))
-    ? ` Độ dễ chịu ${Math.round(route.comfortScore)}/100${route.comfortLabel ? ` (${route.comfortLabel})` : ''}.`
-    : '';
-
-  return `Đã tính tuyến ${preferenceLabel} tới ${destinationName}: ${distance}, khoảng ${duration}.${comfort} Bản đồ đã cập nhật tuyến này.`;
-}
-
-async function tryLocalRouteDispatch(userMessage, callbacks = {}, context = {}) {
-  if (!isRouteIntent(userMessage)) return null;
-
-  const place = findPlaceMention(userMessage, context);
-  if (!place) return null;
-
-  const preference = routePreferenceFromMessage(userMessage);
-  const userLocation = context.activeOrigin || context.userLocation || DEFAULT_USER_LOCATION;
-  const args = normalizeRouteToolArgs({
-    placeName: place?.name,
-    fromLat: userLocation.lat,
-    fromLng: userLocation.lng,
-    toLat: place?.lat,
-    toLng: place?.lng,
-    preference,
-  });
-
-  const toolResult = await executeToolCall('get_route', args, callbacks, context);
-  const routeResult = toolResult?.result;
-  if (!routeResult?.routes?.length) return null;
-
-  return formatLocalRouteReply(routeResult, place, preference);
-}
-
-function tryLocalRouteClarification(userMessage, context = {}) {
-  if (!isRouteIntent(userMessage)) return null;
-  if (findPlaceMention(userMessage, context)) return null;
-  return 'Bạn muốn đi tới chỗ nào? Nói tên điểm đến thôi, tôi tính tuyến cho gọn.';
-}
-
-function isConfirmationIntent(message = '') {
-  const normalized = normalizeSearchText(message).trim();
-  if (['ok', 'okay', 'oke', 'duoc', 'chot', 'chon', 'di', 'toi'].includes(normalized)) return true;
-  return /(?:goi y|so|chon)\s*[12]/.test(normalized)
-    || /\b(?:ok|chot|chon)\b/.test(normalized)
-    || /\bdi\s+(?:goi y|toi|den|cho do|luon|ngay|thoi)\b/.test(normalized)
-    || includesAny(normalized, ['toi do', 'cho do']);
-}
-
-function confirmationIndex(message = '') {
-  const normalized = normalizeSearchText(message);
-  const explicit = normalized.match(/(?:goi y|so|chon|di)\s*(\d+)/) || normalized.match(/\b([12])\b/);
-  if (!explicit) return 0;
-  const index = Number(explicit[1]) - 1;
-  return Number.isInteger(index) && index >= 0 ? index : 0;
-}
-
-function extractLastRecommendedPlaces(history = [], context = {}) {
-  const assistantMessages = history.filter((message) => message.role === 'assistant').reverse();
-  const places = context.places || [];
-
-  for (const message of assistantMessages) {
-    const content = String(message.content || '');
-    const normalizedContent = normalizeSearchText(content);
-    if (
-      !includesAny(normalizedContent, ['goi y', 'chot', 'toi moi ve tuyen', 'neu muon di', 'chua ve tuyen', 'ban chon', 'cong vien', 'nha hang', 'ca phe'])
-      && !/\b[12]\s*\./.test(normalizedContent)
-    ) continue;
-
-    const matches = places
-      .filter((place) => place?.name)
-      .map((place) => ({
-        place,
-        index: placeMentionAliases(place)
-          .map((alias) => normalizedContent.indexOf(alias))
-          .filter((matchIndex) => matchIndex >= 0)
-          .sort((first, second) => first - second)[0] ?? -1,
-      }))
-      .filter(({ index }) => index >= 0)
-      .sort((first, second) => first.index - second.index)
-      .map(({ place }) => place);
-
-    const uniqueMatches = [];
-    for (const place of matches) {
-      if (!uniqueMatches.some((item) => item.id === place.id)) uniqueMatches.push(place);
-    }
-    if (uniqueMatches.length) return uniqueMatches;
-  }
-
-  return [];
-}
-
-async function tryLocalRecommendationConfirmation(userMessage = '', history = [], callbacks = {}, context = {}) {
-  const recommendations = extractLastRecommendedPlaces(history, context);
-  if (!recommendations.length) return null;
-  const mentionedPlace = findRecommendedPlaceMention(userMessage, recommendations);
-  const normalizedMessage = normalizeSearchText(userMessage);
-  const directNamedConfirmation = mentionedPlace && includesAny(normalizedMessage, ['di ', 'den ', 'toi ', 'chot', 'chon', 'ok']);
-  if (!isConfirmationIntent(userMessage) && !directNamedConfirmation) return null;
-
-  const place = mentionedPlace || recommendations[Math.min(confirmationIndex(userMessage), recommendations.length - 1)];
-  if (!place) return null;
-  const userLocation = context.activeOrigin || context.userLocation || DEFAULT_USER_LOCATION;
-  const args = normalizeRouteToolArgs({
-    placeName: place.name,
-    fromLat: userLocation.lat,
-    fromLng: userLocation.lng,
-    toLat: place.lat,
-    toLng: place.lng,
-    preference: 'coolest',
-  });
-  const toolResult = await executeToolCall('get_route', args, callbacks, context);
-  const routeResult = toolResult?.result;
-  if (!routeResult?.routes?.length) return `Tôi chốt ${place.name} rồi, nhưng route tool chưa trả được tuyến để vẽ.`;
-
-  return `Đã chốt ${place.name}. ${formatLocalRouteReply(routeResult, place, 'coolest')}`;
 }
 
 async function callAppTool(callbacks = {}, toolName, args) {
@@ -592,20 +422,6 @@ export async function compactHermesHistory(history = []) {
 }
 
 export async function sendHermesMessage(userMessage, history = [], context = {}, callbacks = {}, personaMode = 'chill') {
-  try {
-    const directRouteReply = await tryLocalRouteDispatch(userMessage, callbacks, context);
-    if (directRouteReply) return sanitizeVisibleReply(directRouteReply, userMessage);
-  } catch {
-    // If deterministic route dispatch fails, continue to Hermes and preserve normal error handling.
-  }
-
-  try {
-    const confirmationReply = await tryLocalRecommendationConfirmation(userMessage, history, callbacks, context);
-    if (confirmationReply) return sanitizeVisibleReply(confirmationReply, userMessage);
-  } catch {
-    // Preserve normal Hermes fallback if recommendation confirmation routing cannot complete.
-  }
-
   const messages = [
     { role: 'system', content: buildSystemPrompt(context, personaMode) },
     ...normalizeHistory(history),
@@ -647,16 +463,6 @@ export async function sendHermesMessage(userMessage, history = [], context = {},
 
     return sanitizeVisibleReply('Hermes chưa chốt được câu trả lời sau khi gọi tool. Thử lại giúp tôi nhé.', userMessage);
   } catch (error) {
-    try {
-      const localRouteReply = await tryLocalRouteDispatch(userMessage, callbacks, context);
-      if (localRouteReply) return sanitizeVisibleReply(localRouteReply, userMessage);
-    } catch {
-      // Preserve the original CLIProxy failure message if local route recovery also fails.
-    }
-
-    const localRouteClarification = tryLocalRouteClarification(userMessage, context);
-    if (localRouteClarification) return sanitizeVisibleReply(localRouteClarification, userMessage);
-
     const weather = context.weather ? `AQI ${context.weather.aqi}, ${context.weather.temp}°C` : 'chưa có dữ liệu thời tiết live';
     return sanitizeVisibleReply(`CLIProxy đang ngủ quên: ${error.message}. Dữ liệu hiện có: ${weather}. Hỏi lại sau một nhịp nhé.`, userMessage);
   }

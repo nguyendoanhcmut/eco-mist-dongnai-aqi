@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { AGENT_TOOLS, executeToolCall, sendHermesMessage } from './hermesAgent.js';
 
 const DESTINATION_A = {
@@ -75,6 +76,13 @@ function jsonResponse(data, { ok = true, status = 200 } = {}) {
     },
   };
 }
+
+test('Agent visible route and recommendation replies have no local canned source branches', () => {
+  const source = readFileSync(new URL('./hermesAgent.js', import.meta.url), 'utf8');
+
+  assert.doesNotMatch(source, /tryLocalRouteDispatch|tryLocalRecommendationConfirmation|formatLocalRouteReply|tryLocalRouteClarification/);
+  assert.doesNotMatch(source, /Đã tính tuyến|Đã chốt|Bản đồ đã cập nhật tuyến này|route tool chưa trả được tuyến/);
+});
 
 test('executeToolCall get_route dispatches direct App callback with empty context routes', async () => {
   let callCount = 0;
@@ -194,9 +202,8 @@ test('sendHermesMessage get_route tool call returns useful route reply from call
   }
 });
 
-test('sendHermesMessage falls back to local get_route dispatch when CLIProxy is unavailable', async () => {
+test('sendHermesMessage does not synthesize local route replies when CLIProxy is unavailable', async () => {
   const originalFetch = globalThis.fetch;
-  const freshRoute = routeFor(DESTINATION_B);
   let callbackCount = 0;
 
   globalThis.fetch = async () => {
@@ -213,15 +220,14 @@ test('sendHermesMessage falls back to local get_route dispatch when CLIProxy is 
           callbackCount += 1;
           assert.equal(args.placeName, DESTINATION_B.name);
           assert.equal(args.preference, 'coolest');
-          return { routes: [freshRoute], selectedPlace: DESTINATION_B, preference: args.preference };
+          return { routes: [routeFor(DESTINATION_B)], selectedPlace: DESTINATION_B, preference: args.preference };
         },
       },
     );
 
-    assert.equal(callbackCount, 1);
-    assert.match(reply, /Công viên Tao Đàn/);
-    assert.match(reply, /1\.4 km|8 phút|81\/100/);
-    assert.doesNotMatch(reply, /CLIProxy đang ngủ quên/);
+    assert.equal(callbackCount, 0);
+    assert.match(reply, /CLIProxy đang ngủ quên|Failed to fetch|Hỏi lại/i);
+    assert.doesNotMatch(reply, /Đã tính tuyến|Bản đồ đã cập nhật tuyến này|1\.4 km|8 phút|81\/100/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -231,9 +237,43 @@ test('direct Vietnamese route request to ĐH Bách Khoa uses active GPS origin a
   const originalFetch = globalThis.fetch;
   const freshRoute = routeFor(HCMUT_DESTINATION);
   let callbackArgs = null;
+  let requestCount = 0;
+  const toolMessages = [];
 
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic direct route dispatch');
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    const body = JSON.parse(options.body);
+    requestCount += 1;
+
+    if (requestCount === 1) {
+      const systemPrompt = body.messages.find((message) => message.role === 'system')?.content || '';
+      assert.match(systemPrompt, /source=gps/);
+      assert.match(systemPrompt, /ĐH Bách Khoa TP\.HCM cơ sở Lý Thường Kiệt/);
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{
+              id: 'call-route-hcmut',
+              type: 'function',
+              function: {
+                name: 'get_route',
+                arguments: JSON.stringify({ placeName: 'ĐH Bách Khoa', preference: 'coolest' }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+
+    toolMessages.push(...body.messages.filter((message) => message.role === 'tool'));
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Tuyến tới ĐH Bách Khoa đã sẵn trên bản đồ: một tuyến mát ước tính, gọn và đi được ngay.',
+        },
+      }],
+    });
   };
 
   try {
@@ -262,10 +302,14 @@ test('direct Vietnamese route request to ĐH Bách Khoa uses active GPS origin a
     );
 
     assert.ok(callbackArgs);
+    assert.equal(requestCount, 2);
     assert.match(reply, /ĐH Bách Khoa|Bách Khoa/);
-    assert.match(reply, /Bản đồ đã cập nhật tuyến này/);
+    assert.doesNotMatch(reply, /Đã tính tuyến|Bản đồ đã cập nhật tuyến này/);
     assert.doesNotMatch(reply, /\b10\.\d{3,}\s*,\s*106\.\d{3,}\b/);
     assert.doesNotMatch(reply, /nhanh.*mát|mát.*nhanh|fastest|coolest|chọn.*tuyến|loại tuyến/i);
+    const routeToolResult = JSON.parse(toolMessages[0].content);
+    assert.equal(routeToolResult.result.routes.length, 1);
+    assert.equal(routeToolResult.result.selectedPlace.id, HCMUT_DESTINATION.id);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -276,9 +320,35 @@ test('direct route request falls back to selected/default active origin when GPS
   const selectedOrigin = { id: 'manual-origin', name: 'Điểm xuất phát thủ công', source: 'manual', role: 'origin', lat: 10.79001, lng: 106.70123 };
   const freshRoute = routeFor(HCMUT_DESTINATION);
   let callbackArgs = null;
+  let requestCount = 0;
 
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic direct route dispatch');
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    requestCount += 1;
+    if (requestCount === 1) {
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{
+              id: 'call-route-hcmut-manual',
+              type: 'function',
+              function: {
+                name: 'get_route',
+                arguments: JSON.stringify({ placeName: 'hcmut' }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'ĐH Bách Khoa có tuyến mát ước tính từ điểm xuất phát hiện tại rồi.',
+        },
+      }],
+    });
   };
 
   try {
@@ -303,7 +373,9 @@ test('direct route request falls back to selected/default active origin when GPS
     assert.equal(callbackArgs.fromLng, selectedOrigin.lng);
     assert.equal(callbackArgs.toLat, HCMUT_DESTINATION.lat);
     assert.equal(callbackArgs.toLng, HCMUT_DESTINATION.lng);
+    assert.equal(requestCount, 2);
     assert.match(reply, /ĐH Bách Khoa|Bách Khoa/);
+    assert.doesNotMatch(reply, /Đã tính tuyến|Bản đồ đã cập nhật tuyến này/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -361,9 +433,35 @@ test('clear route request with known destination dispatches without asking route
   const originalFetch = globalThis.fetch;
   const freshRoute = routeFor(DESTINATION_B);
   let callbackCount = 0;
+  let requestCount = 0;
 
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic clear route dispatch');
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    requestCount += 1;
+    if (requestCount === 1) {
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{
+              id: 'call-route-tao-dan-clear',
+              type: 'function',
+              function: {
+                name: 'get_route',
+                arguments: JSON.stringify({ placeName: DESTINATION_B.name }),
+              },
+            }],
+          },
+        }],
+      });
+    }
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Tuyến tới Công viên Tao Đàn đã có trên bản đồ, đi theo tuyến mát ước tính nhé.',
+        },
+      }],
+    });
   };
 
   try {
@@ -382,7 +480,9 @@ test('clear route request with known destination dispatches without asking route
     );
 
     assert.equal(callbackCount, 1);
+    assert.equal(requestCount, 2);
     assert.match(reply, /Công viên Tao Đàn/);
+    assert.doesNotMatch(reply, /Đã tính tuyến|Bản đồ đã cập nhật tuyến này/);
     assert.doesNotMatch(reply, /nhanh.*mát|mát.*nhanh|fastest|coolest|chọn.*tuyến|loại tuyến/i);
   } finally {
     globalThis.fetch = originalFetch;
@@ -392,9 +492,18 @@ test('clear route request with known destination dispatches without asking route
 test('ambiguous route intent asks one subtle destination follow-up without route execution', async () => {
   const originalFetch = globalThis.fetch;
   let callbackCount = 0;
+  let requestCount = 0;
 
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy unavailable');
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url).includes('/v1/chat/completions'), true);
+    requestCount += 1;
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Bạn muốn tới đâu? Nói tên điểm đến thôi, tôi tính tuyến cho gọn.',
+        },
+      }],
+    });
   };
 
   try {
@@ -411,6 +520,7 @@ test('ambiguous route intent asks one subtle destination follow-up without route
     );
 
     assert.equal(callbackCount, 0);
+    assert.equal(requestCount, 1);
     assert.match(reply, /đi đâu|tới đâu|chỗ nào|điểm đến/i);
     assert.doesNotMatch(reply, /nhanh.*mát|mát.*nhanh|fastest|coolest|chọn.*tuyến|loại tuyến/i);
     assert.equal(reply.split(/[.!?。]/).filter((part) => part.trim()).length <= 2, true);
@@ -790,15 +900,43 @@ test('normal nearby restaurant query can return LLM-provided suggestions through
 test('confirmation of nearby restaurant recommendation routes selected restaurant', async () => {
   const originalFetch = globalThis.fetch;
   let callbackArgs = null;
-
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic restaurant confirmation');
-  };
+  let requestCount = 0;
 
   try {
     const selectedPlace = RESTAURANT_RECOMMENDATION_PLACES.find((place) => place.name === 'Quán Bụi Original');
     assert.ok(selectedPlace);
     const recommendation = `Gợi ý nhà hàng gần bạn:\n1. **${selectedPlace.name}** — món Việt, dễ ghé.\n2. **Propaganda Vietnamese Bistro** — trong nhà, gần trung tâm.\nNhắn "đi gợi ý 1" nếu muốn mình vẽ tuyến.`;
+
+    globalThis.fetch = async (url, options) => {
+      assert.equal(String(url).includes('/v1/chat/completions'), true);
+      const body = JSON.parse(options.body);
+      requestCount += 1;
+      if (requestCount === 1) {
+        assert.equal(body.messages.some((message) => String(message.content || '').includes(recommendation)), true);
+        return jsonResponse({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [{
+                id: 'call-route-restaurant-confirmation',
+                type: 'function',
+                function: {
+                  name: 'get_route',
+                  arguments: JSON.stringify({ placeName: selectedPlace.name, preference: 'coolest' }),
+                },
+              }],
+            },
+          }],
+        });
+      }
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: `Ok, ${selectedPlace.name} đã có tuyến mát ước tính trên bản đồ.`,
+          },
+        }],
+      });
+    };
 
     const reply = await sendHermesMessage(
       'đi gợi ý 1',
@@ -825,8 +963,9 @@ test('confirmation of nearby restaurant recommendation routes selected restauran
     );
 
     assert.ok(callbackArgs);
+    assert.equal(requestCount, 2);
     assert.match(reply, new RegExp(selectedPlace.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-    assert.match(reply, /Bản đồ đã cập nhật tuyến này/);
+    assert.doesNotMatch(reply, /Đã tính tuyến|Đã chốt|Bản đồ đã cập nhật tuyến này/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -935,10 +1074,7 @@ test('too-vague recommendation prompt asks a friendly clarification without rout
 test('confirmation of Agent recommendation routes from fixed origin to selected suggestion', async () => {
   const originalFetch = globalThis.fetch;
   let callbackArgs = null;
-
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic confirmation flow');
-  };
+  let requestCount = 0;
 
   const places = [
     { ...DESTINATION_A, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'đi bộ', 'yên'], description_vi: 'Công viên nhiều bóng mát, hợp đi dạo nhẹ.' },
@@ -950,6 +1086,35 @@ test('confirmation of Agent recommendation routes from fixed origin to selected 
     const selectedPlace = places.find((place) => place.name === 'Okkio Đinh Tiên Hoàng');
     assert.ok(selectedPlace);
     const recommendation = `Gợi ý xanh/yên gần bạn:\n1. **${selectedPlace.name}** — cà phê yên, hợp nghỉ chân.\n2. **Công viên Lê Văn Tám** — nhiều cây, dễ đi dạo.\nNhắn "đi gợi ý 1" nếu muốn mình vẽ tuyến.`;
+
+    globalThis.fetch = async (url) => {
+      assert.equal(String(url).includes('/v1/chat/completions'), true);
+      requestCount += 1;
+      if (requestCount === 1) {
+        return jsonResponse({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [{
+                id: 'call-route-okkio-confirmation',
+                type: 'function',
+                function: {
+                  name: 'get_route',
+                  arguments: JSON.stringify({ placeName: selectedPlace.name, preference: 'coolest' }),
+                },
+              }],
+            },
+          }],
+        });
+      }
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: `${selectedPlace.name} đã được chốt qua Agent chat; tuyến mát ước tính đang hiện trên bản đồ.`,
+          },
+        }],
+      });
+    };
 
     const reply = await sendHermesMessage(
       'đi gợi ý 1',
@@ -976,8 +1141,9 @@ test('confirmation of Agent recommendation routes from fixed origin to selected 
     );
 
     assert.ok(callbackArgs);
+    assert.equal(requestCount, 2);
     assert.match(reply, new RegExp(selectedPlace.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-    assert.match(reply, /Bản đồ đã cập nhật tuyến này/);
+    assert.doesNotMatch(reply, /Đã tính tuyến|Đã chốt|Bản đồ đã cập nhật tuyến này/);
     assert.match(reply, /mát/);
   } finally {
     globalThis.fetch = originalFetch;
@@ -987,10 +1153,7 @@ test('confirmation of Agent recommendation routes from fixed origin to selected 
 test('park confirmation by name routes Tao Đàn even when it is not the first suggestion', async () => {
   const originalFetch = globalThis.fetch;
   let callbackArgs = null;
-
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic named park confirmation');
-  };
+  let requestCount = 0;
 
   const places = [
     { ...DESTINATION_A, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'chạy bộ'], description_vi: 'Công viên nhiều cây ở rìa trung tâm.' },
@@ -1002,6 +1165,35 @@ test('park confirmation by name routes Tao Đàn even when it is not the first s
 1. **Công viên Lê Văn Tám** — nhiều cây, hợp đi dạo nhẹ.
 2. **Công viên Tao Đàn** — trung tâm, dễ ghé nhanh.
 Chốt chỗ nào thì nhắn "đi Tao Đàn" hoặc "đi Lê Văn Tám".`;
+
+    globalThis.fetch = async (url) => {
+      assert.equal(String(url).includes('/v1/chat/completions'), true);
+      requestCount += 1;
+      if (requestCount === 1) {
+        return jsonResponse({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [{
+                id: 'call-route-tao-dan-confirmation',
+                type: 'function',
+                function: {
+                  name: 'get_route',
+                  arguments: JSON.stringify({ placeName: DESTINATION_B.name, preference: 'coolest' }),
+                },
+              }],
+            },
+          }],
+        });
+      }
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: 'Công viên Tao Đàn đã có tuyến mát ước tính trên bản đồ.',
+          },
+        }],
+      });
+    };
 
     const reply = await sendHermesMessage(
       'chốt Tao Đàn',
@@ -1027,9 +1219,10 @@ Chốt chỗ nào thì nhắn "đi Tao Đàn" hoặc "đi Lê Văn Tám".`;
     );
 
     assert.ok(callbackArgs);
+    assert.equal(requestCount, 2);
     assert.match(reply, /Công viên Tao Đàn/);
     assert.doesNotMatch(reply, /Công viên Lê Văn Tám/);
-    assert.match(reply, /Bản đồ đã cập nhật tuyến này/);
+    assert.doesNotMatch(reply, /Đã tính tuyến|Đã chốt|Bản đồ đã cập nhật tuyến này/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -1038,10 +1231,7 @@ Chốt chỗ nào thì nhắn "đi Tao Đàn" hoặc "đi Lê Văn Tám".`;
 test('park confirmation with đi plus short park name routes Lê Văn Tám', async () => {
   const originalFetch = globalThis.fetch;
   let callbackArgs = null;
-
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic named park confirmation');
-  };
+  let requestCount = 0;
 
   const places = [
     { ...DESTINATION_A, type: 'park', district: 'Quận 1', tags: ['cây xanh', 'chạy bộ'], description_vi: 'Công viên nhiều cây ở rìa trung tâm.' },
@@ -1053,6 +1243,35 @@ test('park confirmation with đi plus short park name routes Lê Văn Tám', asy
 1. **Công viên Tao Đàn** — trung tâm.
 2. **Công viên Lê Văn Tám** — nhiều cây, yên hơn.
 Bạn chốt rồi mình mới vẽ tuyến.`;
+
+    globalThis.fetch = async (url) => {
+      assert.equal(String(url).includes('/v1/chat/completions'), true);
+      requestCount += 1;
+      if (requestCount === 1) {
+        return jsonResponse({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [{
+                id: 'call-route-le-van-tam-confirmation',
+                type: 'function',
+                function: {
+                  name: 'get_route',
+                  arguments: JSON.stringify({ placeName: DESTINATION_A.name, preference: 'coolest' }),
+                },
+              }],
+            },
+          }],
+        });
+      }
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: 'Công viên Lê Văn Tám đã có tuyến mát ước tính trên bản đồ.',
+          },
+        }],
+      });
+    };
 
     const reply = await sendHermesMessage(
       'đi Lê Văn Tám',
@@ -1078,9 +1297,10 @@ Bạn chốt rồi mình mới vẽ tuyến.`;
     );
 
     assert.ok(callbackArgs);
+    assert.equal(requestCount, 2);
     assert.match(reply, /Công viên Lê Văn Tám/);
     assert.doesNotMatch(reply, /Công viên Tao Đàn/);
-    assert.match(reply, /Bản đồ đã cập nhật tuyến này/);
+    assert.doesNotMatch(reply, /Đã tính tuyến|Đã chốt|Bản đồ đã cập nhật tuyến này/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -1088,10 +1308,7 @@ Bạn chốt rồi mình mới vẽ tuyến.`;
 
 test('park confirmation reply uses practical route label when service returns fastest only', async () => {
   const originalFetch = globalThis.fetch;
-
-  globalThis.fetch = async () => {
-    throw new Error('CLIProxy should not be needed for deterministic practical route confirmation');
-  };
+  let requestCount = 0;
 
   const practicalRoute = {
     ...routeFor(DESTINATION_B),
@@ -1105,6 +1322,35 @@ test('park confirmation reply uses practical route label when service returns fa
     const recommendation = `Gợi ý công viên:
 1. **Công viên Tao Đàn** — gần, đi thực tế nhất.
 Bạn chốt rồi mình mới vẽ tuyến.`;
+
+    globalThis.fetch = async (url) => {
+      assert.equal(String(url).includes('/v1/chat/completions'), true);
+      requestCount += 1;
+      if (requestCount === 1) {
+        return jsonResponse({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [{
+                id: 'call-route-practical-park',
+                type: 'function',
+                function: {
+                  name: 'get_route',
+                  arguments: JSON.stringify({ placeName: DESTINATION_B.name, preference: 'coolest' }),
+                },
+              }],
+            },
+          }],
+        });
+      }
+      return jsonResponse({
+        choices: [{
+          message: {
+            content: 'Công viên Tao Đàn dùng tuyến thực tế nhất hiện có; bản đồ đã có một route gọn, không bịa thêm tuyến riêng.',
+          },
+        }],
+      });
+    };
 
     const reply = await sendHermesMessage(
       'đi Tao Đàn',
@@ -1124,8 +1370,10 @@ Bạn chốt rồi mình mới vẽ tuyến.`;
       },
     );
 
+    assert.equal(requestCount, 2);
     assert.match(reply, /Công viên Tao Đàn/);
     assert.match(reply, /tuyến nhanh|thực tế|nhanh nhất/i);
+    assert.doesNotMatch(reply, /Đã tính tuyến|Đã chốt|Bản đồ đã cập nhật tuyến này/);
     assert.doesNotMatch(reply, /tuyến mát|mát tới/i);
   } finally {
     globalThis.fetch = originalFetch;
