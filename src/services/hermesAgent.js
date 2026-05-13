@@ -519,7 +519,7 @@ async function requestChatCompletion(messages, options = {}) {
   try {
     const response = await fetch(API_CONFIG.cliProxy, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${API_CONFIG.cliProxyKey}` },
+      headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
         model: API_CONFIG.cliModel,

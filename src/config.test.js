@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   AGENT_CHAT_PROXY_PATH,
   API_CONFIG,
@@ -66,4 +67,12 @@ test('Agent chat endpoint can be overridden with a browser-reachable Vite env va
     'https://demo-phone.example.test/agent/chat',
   );
   assert.equal(resolveAgentChatEndpoint({ VITE_AGENT_CHAT_ENDPOINT: '   ' }), AGENT_CHAT_PROXY_PATH);
+});
+
+test('browser config exposes no CLIProxy credential material', () => {
+  assert.equal(Object.hasOwn(API_CONFIG, 'cliProxyKey'), false);
+
+  const source = readFileSync(new URL('./config.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /cliProxyKey|CLI_PROXY_AUTHORIZATION|CLI_PROXY_BEARER_TOKEN|CLIPROXY_API_KEY/);
+  assert.doesNotMatch(source, /Bearer\s+[A-Za-z0-9._~+/=-]+|Authorization\s*['"]?\s*:/);
 });

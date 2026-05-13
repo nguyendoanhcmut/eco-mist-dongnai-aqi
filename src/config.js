@@ -13,7 +13,6 @@ export const API_CONFIG = {
   openMeteoWeather: 'https://api.open-meteo.com/v1/forecast',
   openMeteoAir: 'https://air-quality-api.open-meteo.com/v1/air-quality',
   cliProxy: resolveAgentChatEndpoint(),
-  cliProxyKey: 'sk-cliproxy-local-key-1',
   cliModel: 'gpt-5.5-medium',
   mapStyle: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json'
 };

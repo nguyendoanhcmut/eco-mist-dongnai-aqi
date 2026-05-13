@@ -84,6 +84,48 @@ test('Agent visible route and recommendation replies have no local canned source
   assert.doesNotMatch(source, /Đã tính tuyến|Đã chốt|Bản đồ đã cập nhật tuyến này|route tool chưa trả được tuyến/);
 });
 
+test('browser Hermes requests use same-origin path without authorization headers', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedHeaders = {};
+  let requestCount = 0;
+
+  globalThis.fetch = async (url, options = {}) => {
+    capturedUrl = String(url);
+    capturedHeaders = options.headers || {};
+    requestCount += 1;
+    return jsonResponse({
+      choices: [{
+        message: {
+          content: 'Got it, I can help from the app path without browser credentials.',
+        },
+      }],
+    });
+  };
+
+  try {
+    const reply = await sendHermesMessage('hello Agent', [], { routes: [] });
+
+    assert.equal(requestCount, 1);
+    assert.equal(capturedUrl, '/v1/chat/completions');
+    assert.equal(capturedHeaders['Content-Type'], 'application/json');
+    assert.equal(Object.hasOwn(capturedHeaders, 'Authorization'), false);
+    assert.equal(Object.hasOwn(capturedHeaders, 'authorization'), false);
+    assert.doesNotMatch(JSON.stringify(capturedHeaders), /Bearer|token|api[-_]?key|secret/i);
+    assert.match(reply, /app path/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('client Hermes source has no CLIProxy credential field or bearer header construction', () => {
+  const configSource = readFileSync(new URL('../config.js', import.meta.url), 'utf8');
+  const hermesSource = readFileSync(new URL('./hermesAgent.js', import.meta.url), 'utf8');
+
+  assert.doesNotMatch(configSource, /cliProxyKey|CLI_PROXY_AUTHORIZATION|CLI_PROXY_BEARER_TOKEN|CLIPROXY_API_KEY/);
+  assert.doesNotMatch(hermesSource, /cliProxyKey|Authorization\s*['"]?\s*:|Bearer\s*\$\{|Bearer\s+[A-Za-z0-9._~+/=-]+/);
+});
+
 test('Agent persona prompt does not force Vietnamese for English route or recommendation replies', () => {
   const source = readFileSync(new URL('../airdebtData.js', import.meta.url), 'utf8');
 
