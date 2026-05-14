@@ -58,11 +58,13 @@ test('top status strip includes contextual labels for AQI, temperature, and HCMC
 
   assert.match(appSource, /weather=\{weather\}/);
   assert.match(dashboardSource, /dashboard-status-strip/);
-  assert.match(dashboardSource, /AQI \{avgAqi\}/);
+  assert.match(dashboardSource, /<span className="status-label">AQI<\/span>/);
+  assert.match(dashboardSource, /<span className="status-value">\{avgAqi\}<\/span>/);
   assert.match(dashboardSource, /Nhiệt độ/);
   assert.match(dashboardSource, /Giờ HCMC/);
   assert.match(dashboardSource, /toLocaleTimeString/);
   assert.match(dashboardSource, /temperature-chip/);
+  assert.match(dashboardSource, /clock-value/);
   assert.match(dashboardSource, /weather\?\.temp/);
 });
 
@@ -80,7 +82,7 @@ test('mobile chrome is compact and Agent chat can collapse while preserving the 
   const agentSource = read('components/AgentChat.jsx');
   const agentCss = read('components/AgentChat.css');
 
-  assert.match(appCss, /@media \(max-width:\s*640px\)[\s\S]*--top-chrome-height:\s*76px/);
+  assert.match(appCss, /@media \(max-width:\s*640px\)[\s\S]*--top-chrome-height:\s*58px/);
   assert.match(agentSource, /isCollapsed/);
   assert.match(agentSource, /aria-expanded=\{!isCollapsed\}/);
   assert.match(agentSource, /agent-collapse-toggle/);
@@ -108,9 +110,28 @@ test('Agent chat has a small launcher and bounded mobile bottom sheet affordance
   assert.match(agentCss, /@media \(max-width:\s*760px\)[\s\S]*\.agent-chat\.collapsed[\s\S]*width:\s*min\(148px,\s*calc\(100vw - 20px\)\)[\s\S]*height:\s*46px/);
   assert.match(agentCss, /\.agent-chat\.collapsed\s+\.token-pill[\s\S]*display:\s*none/);
 
-  assert.match(searchCss, /@media \(max-width:\s*640px\)[\s\S]*width:\s*calc\(58vw - 18px\)/);
-  assert.match(dashboardCss, /@media \(max-width:\s*640px\)[\s\S]*top:\s*8px[\s\S]*width:\s*min\(42vw,\s*156px\)/);
-  assert.match(appCss, /@media \(max-width:\s*640px\)[\s\S]*\.location-controls[\s\S]*top:\s*52px/);
+  assert.match(searchCss, /@media \(max-width:\s*640px\)[\s\S]*width:\s*clamp\(158px,\s*calc\(100vw - 162px\),\s*218px\)/);
+  assert.match(dashboardCss, /@media \(max-width:\s*640px\)[\s\S]*top:\s*6px[\s\S]*width:\s*142px/);
+  assert.match(appCss, /@media \(max-width:\s*640px\)[\s\S]*\.location-controls[\s\S]*top:\s*44px/);
+});
+
+test('phone search and status bar uses one slim readable row', () => {
+  const appCss = read('App.css');
+  const searchCss = read('components/SearchBar.css');
+  const dashboardCss = read('components/Dashboard.css');
+  const dashboardSource = read('components/Dashboard.jsx');
+
+  assert.match(appCss, /@media \(max-width:\s*640px\)[\s\S]*--top-chrome-height:\s*58px/);
+  assert.match(searchCss, /@media \(max-width:\s*640px\)[\s\S]*top:\s*6px[\s\S]*width:\s*clamp\(158px,\s*calc\(100vw - 162px\),\s*218px\)/);
+  assert.match(searchCss, /@media \(max-width:\s*640px\)[\s\S]*\.search-input-wrap[\s\S]*min-height:\s*34px/);
+  assert.match(searchCss, /@media \(max-width:\s*640px\)[\s\S]*\.search-input-wrap input[\s\S]*font-size:\s*0\.78rem/);
+  assert.match(dashboardCss, /@media \(max-width:\s*640px\)[\s\S]*\.dashboard[\s\S]*flex-wrap:\s*nowrap[\s\S]*width:\s*142px[\s\S]*min-height:\s*34px/);
+  assert.match(dashboardCss, /@media \(max-width:\s*640px\)[\s\S]*\.dashboard-status-strip[\s\S]*flex-wrap:\s*nowrap/);
+  assert.match(dashboardCss, /@media \(max-width:\s*640px\)[\s\S]*\.temperature-chip \.status-label,\s*\n\s*\.clock-prefix[\s\S]*display:\s*none/);
+  assert.match(dashboardCss, /@media \(max-width:\s*640px\)[\s\S]*\.theme-toggle[\s\S]*display:\s*none/);
+  assert.match(dashboardSource, /aria-label=\{currentTemp === null \? 'Nhiệt độ chưa có dữ liệu' : `Nhiệt độ \$\{currentTemp\}°C`\}/);
+  assert.match(dashboardSource, /className="clock-value"/);
+  assert.match(dashboardSource, /AQI/);
 });
 
 test('demo cleanup hides the bottom AQI risk panel and stale clear-journey helper copy', () => {

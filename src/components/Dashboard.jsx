@@ -38,12 +38,22 @@ function Dashboard({ stations, weather, mapTheme, setMapTheme }) {
   return (
     <header className="dashboard" aria-label="Trạng thái trên cùng">
       <div className="dashboard-status-strip" aria-label="AQI, thời gian và nhiệt độ">
-        <span className={`aqi-badge ${aqiBand}`}>AQI {avgAqi}</span>
-        <span className="temperature-chip">
-          {currentTemp === null ? 'Nhiệt độ --' : `Nhiệt độ ${currentTemp}°C`}
+        <span className={`aqi-badge ${aqiBand}`}>
+          <span className="status-label">AQI</span>
+          <span className="status-value">{avgAqi}</span>
+        </span>
+        <span
+          className="temperature-chip"
+          aria-label={currentTemp === null ? 'Nhiệt độ chưa có dữ liệu' : `Nhiệt độ ${currentTemp}°C`}
+        >
+          <span className="status-label">Nhiệt độ</span>
+          <span className="status-value">{currentTemp === null ? '--°' : `${currentTemp}°C`}</span>
         </span>
         <time className="clock" aria-label="Giờ HCMC hiện tại">
-          Giờ HCMC {now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+          <span className="clock-prefix">Giờ HCMC</span>
+          <span className="clock-value">
+            {now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+          </span>
         </time>
       </div>
       <div className="dashboard-actions">

@@ -219,11 +219,11 @@ button, input, textarea, select { font: inherit; }
 
 @media (max-width: 640px) {
   :root {
-    --top-chrome-height: 76px;
+    --top-chrome-height: 58px;
   }
 
   .location-controls {
-    top: 52px;
+    top: 44px;
     width: min(54vw, 208px);
     padding: 3px;
     gap: 5px;

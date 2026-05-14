@@ -122,19 +122,26 @@
   .search-bar {
     top: 6px;
     left: 8px;
-    width: calc(58vw - 18px);
+    width: clamp(158px, calc(100vw - 162px), 218px);
   }
 
   .search-input-wrap {
-    min-height: 40px;
-    padding: 0 10px;
+    gap: 6px;
+    min-height: 34px;
+    padding: 0 8px;
   }
 
   .search-icon {
-    font-size: 1rem;
+    font-size: 0.9rem;
   }
 
   .search-input-wrap input {
-    font-size: 0.86rem;
+    font-size: 0.78rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .search-bar {
+    width: clamp(154px, calc(100vw - 154px), 204px);
   }
 }
