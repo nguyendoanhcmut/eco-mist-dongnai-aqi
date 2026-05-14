@@ -22,3 +22,11 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Sensitive config
+.env
+.env.*
+
+# Analysis cache
+.graphify_*
+graphify-out/
