@@ -7,6 +7,7 @@ import { fetchAqi } from './api/fetchAqi'
 import { stations } from './data/stations'
 import { normalizePlaceCategory, searchByKeyword, searchPlaces } from './services/placesService.js'
 import { createLatestRouteRunner } from './services/latestRouteRunner.js'
+import { createDebouncedGpsRouteRefresh } from './services/gpsRouteRefresh.js'
 import { getAlternativeRoutes } from './services/routeService.js'
 import { getWeather } from './services/weatherService.js'
 import { HCM_PLACES } from './data/hcmPlaces.js'
@@ -136,6 +137,7 @@ function findRouteablePlace({ placeName, lat, lng, candidates = [] } = {}) {
 
 function App() {
   const routeRunnerRef = useRef(createLatestRouteRunner())
+  const gpsRouteRefreshRef = useRef(createDebouncedGpsRouteRefresh())
   const validationEventsRef = useRef([])
   const agentResolvedPlacesRef = useRef([])
   const lastRoutedEndpointRef = useRef(null)
@@ -224,6 +226,7 @@ function App() {
 
   useEffect(() => () => {
     gpsWatcherRef.current?.stop?.()
+    gpsRouteRefreshRef.current?.cancel?.()
   }, [])
 
   useEffect(() => {
@@ -274,6 +277,7 @@ function App() {
   const resetRouteRefs = useCallback(() => {
     lastRoutedEndpointRef.current = null
     endpointRouteRefreshKeyRef.current = ''
+    gpsRouteRefreshRef.current?.cancel?.()
   }, [])
 
   const clearRouteState = useCallback(() => {
@@ -418,11 +422,12 @@ function App() {
     fromLng = activeOrigin?.lng ?? userLocation.lng,
     preference = 'coolest',
     candidateMode = null,
+    originSource = activeOrigin?.source || userLocation.source || 'default',
   }) => {
     const routePreference = normalizeRoutePreference(preference)
     const routeEvent = {
       type: 'route_request',
-      origin: { lat: fromLat, lng: fromLng, source: activeOrigin?.source || userLocation.source || 'default' },
+      origin: { lat: fromLat, lng: fromLng, source: originSource },
       destination: { lat: toLat, lng: toLng },
       preference: routePreference,
       candidateMode: candidateMode || 'single',
@@ -443,7 +448,7 @@ function App() {
             setRouteCandidates(nextRoutes.slice(0, 1))
             setRoutes(nextRoutes.slice(0, 1))
             if (nextRoutes.length > 0) {
-              lastRoutedEndpointRef.current = { fromLat, fromLng, toLat, toLng }
+              lastRoutedEndpointRef.current = { fromLat, fromLng, toLat, toLng, originSource, preference: routePreference, candidateMode }
               endpointRouteRefreshKeyRef.current = `${fromLat},${fromLng}->${toLat},${toLng}`
             }
             return
@@ -452,7 +457,7 @@ function App() {
           setRouteCandidates([])
           setRoutes(nextRoutes.slice(0, 1))
           if (nextRoutes.length > 0) {
-            lastRoutedEndpointRef.current = { fromLat, fromLng, toLat, toLng }
+            lastRoutedEndpointRef.current = { fromLat, fromLng, toLat, toLng, originSource, preference: routePreference, candidateMode }
             endpointRouteRefreshKeyRef.current = `${fromLat},${fromLng}->${toLat},${toLng}`
           }
         },
@@ -472,6 +477,59 @@ function App() {
       throw error
     }
   }, [activeOrigin, recordValidationEvent, userLocation])
+
+  useEffect(() => {
+    if (!gpsEnabled || !gpsPlace) return
+    gpsRouteRefreshRef.current.schedule({
+      gpsPlace,
+      routeMeta: lastRoutedEndpointRef.current,
+      routeCount: routes.length,
+      refresh(request) {
+        recordValidationEvent({
+          type: 'gps_route_refresh',
+          origin: { lat: request.fromLat, lng: request.fromLng },
+          destination: { lat: request.toLat, lng: request.toLng },
+          preference: request.preference,
+          candidateMode: request.candidateMode,
+          note: `debounced ${Math.round(request.movementMeters)}m GPS active-route refresh`,
+        })
+        runRouteCalculation({
+          toLat: request.toLat,
+          toLng: request.toLng,
+          fromLat: request.fromLat,
+          fromLng: request.fromLng,
+          preference: request.preference,
+          candidateMode: request.candidateMode,
+          originSource: 'gps',
+        }).then((result) => {
+          recordValidationEvent({
+            type: 'gps_route_refresh_result',
+            origin: { lat: request.fromLat, lng: request.fromLng },
+            destination: { lat: request.toLat, lng: request.toLng },
+            routeCount: result.stale ? 0 : result.routes.length,
+            routes: result.stale ? [] : result.routes,
+            stale: result.stale,
+          })
+        }).catch((error) => {
+          recordValidationEvent({
+            type: 'gps_route_refresh_error',
+            origin: { lat: request.fromLat, lng: request.fromLng },
+            destination: { lat: request.toLat, lng: request.toLng },
+            error: error.message,
+          })
+        })
+      },
+      onSkipped(plan) {
+        if (plan.reason !== 'movement_below_threshold') return
+        recordValidationEvent({
+          type: 'gps_route_refresh_skipped',
+          origin: gpsPlace,
+          routeCount: routes.length,
+          note: plan.reason,
+        })
+      },
+    })
+  }, [gpsEnabled, gpsPlace, recordValidationEvent, routes.length, runRouteCalculation])
 
   const handleSelectPlace = useCallback((place) => {
     const registryPlace = rememberRegistryPlace(place) || place
@@ -699,6 +757,7 @@ function App() {
         fromLng: originLng,
         preference,
         candidateMode: 'cool',
+        originSource: registryOrigin.source || origin.source || 'default',
       })
       const singleRoute = result.stale ? [] : result.routes
       if (target) {
