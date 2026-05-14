@@ -188,3 +188,74 @@ test('runHermesTurn prevents duplicate concurrent sends and clears pending for l
   assert.equal(requestCount, 2);
   assert.match(harness.messages.at(-1).content, /reply:tin khác sau đó/);
 });
+
+test('Agent collapse-expand cycles do not reset request context or create connection failures', async () => {
+  const collapseEvents = [];
+  const sharedContext = {
+    activeOrigin: { lat: 10.8012, lng: 106.7406, source: 'default', name: 'Ga Metro Thảo Điền' },
+    routes: [{ id: 'route-visible' }],
+  };
+  const sharedCallbacks = {
+    get_current_environment() {
+      return { ok: true, aqi: 82 };
+    },
+  };
+  const requestContexts = [];
+  const harness = createTurnHarness({
+    context: sharedContext,
+    callbacks: sharedCallbacks,
+    async sendHermes(message, history, context, callbacks) {
+      requestContexts.push({ message, historyLength: history.length, sameContext: context === sharedContext, sameCallbacks: callbacks === sharedCallbacks });
+      if (message === 'sau khi mở lại') {
+        const environment = callbacks.get_current_environment();
+        assert.equal(environment.ok, true);
+      }
+      return `reply:${message}`;
+    },
+  });
+
+  const first = await harness.send('tin trước khi thu gọn');
+  assert.equal(first.ok, true);
+  assert.equal(harness.busy, false);
+  collapseEvents.push('collapsed', 'expanded');
+
+  const second = await harness.send('sau khi mở lại');
+  assert.equal(second.ok, true);
+  assert.equal(harness.busy, false);
+  assert.deepEqual(collapseEvents, ['collapsed', 'expanded']);
+  assert.deepEqual(requestContexts.map((item) => item.message), ['tin trước khi thu gọn', 'sau khi mở lại']);
+  assert.equal(requestContexts.every((item) => item.sameContext), true);
+  assert.equal(requestContexts.every((item) => item.sameCallbacks), true);
+  assert.equal(requestContexts[1].historyLength > requestContexts[0].historyLength, true);
+  assert.match(harness.messages.at(-1).content, /reply:sau khi mở lại/);
+});
+
+test('Agent unavailable state stays sanitized after collapse-expand and clears busy state', async () => {
+  let requestCount = 0;
+  const harness = createTurnHarness({
+    async sendHermes(message) {
+      requestCount += 1;
+      if (requestCount <= 2) {
+        throw new Error(`raw ${message} http://127.0.0.1:8317/v1/chat/completions Bearer sk-secret 10.8012,106.7406`);
+      }
+      return `recovered:${message}`;
+    },
+  });
+
+  const beforeCollapse = await harness.send('directions to HCMUT');
+  assert.equal(beforeCollapse.ok, false);
+  assert.equal(harness.busy, false);
+  assert.match(harness.messages.at(-1).content, /Agent hit a connection snag/);
+  assert.doesNotMatch(harness.messages.at(-1).content, /127\.0\.0\.1|8317|Bearer|sk-secret|10\.8012|106\.7406|raw/);
+
+  const afterCollapse = await harness.send('directions to HCMUT after reopening');
+  assert.equal(afterCollapse.ok, false);
+  assert.equal(harness.busy, false);
+  assert.match(harness.messages.at(-1).content, /Agent hit a connection snag/);
+  assert.doesNotMatch(harness.messages.at(-1).content, /127\.0\.0\.1|8317|Bearer|sk-secret|10\.8012|106\.7406|raw/);
+
+  const recovered = await harness.send('try again');
+  assert.equal(recovered.ok, true);
+  assert.equal(harness.busy, false);
+  assert.match(harness.messages.at(-1).content, /recovered:try again/);
+});

@@ -883,11 +883,13 @@ function App() {
 
   const isJourneyDirty = Boolean(manualOrigin || manualDestination || selectedPlace || routes.length || routeCandidates.length || endpointMode)
   const canRouteJourney = canPlanJourney(activeOrigin, activeDestination)
-  const selectionStatus = endpointMode === 'origin'
+  const locationStatus = gpsStatus === 'error'
+    ? `GPS lỗi, dùng ${activeOrigin?.name || 'điểm mặc định'}`
+    : endpointMode === 'origin'
     ? 'Đang chọn điểm đi: chạm bản đồ một lần để đặt'
     : endpointMode === 'destination'
       ? 'Đang chọn điểm đến: chạm bản đồ một lần để đặt'
-      : `Đi từ: ${activeOrigin?.name || 'điểm mặc định'}`
+      : ''
 
   return (
     <div className="app-shell">
@@ -961,9 +963,11 @@ function App() {
         >
           Xóa hành trình hiện tại
         </button>
-        <span className="location-status" aria-live="polite">
-          {gpsStatus === 'error' ? `GPS lỗi, dùng ${activeOrigin?.name || 'điểm mặc định'}` : selectionStatus}
-        </span>
+        {locationStatus && (
+          <span className="location-status" aria-live="polite">
+            {locationStatus}
+          </span>
+        )}
         {gpsError && <span className="location-error">{gpsError}</span>}
       </section>
       <main className="map-stage">

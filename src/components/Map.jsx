@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import Popup from './Popup'
 import PlacePopup from './PlacePopup'
-import Legend from './Legend'
 import { routePlaceFromPopup } from '../services/placePopupFlow.js'
 import { getRouteLayerSummary, syncRouteLayer } from './mapRouteLayer.js'
 import { getGreenOverlayLayerSummary, syncGreenOverlayLayers } from './hcmGreenOverlayLayer.js'
@@ -798,7 +797,6 @@ function Map({
           )}
         />
       )}
-      <Legend />
     </section>
   )
 }

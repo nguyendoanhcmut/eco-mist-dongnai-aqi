@@ -113,6 +113,35 @@ test('Agent chat has a small launcher and bounded mobile bottom sheet affordance
   assert.match(appCss, /@media \(max-width:\s*640px\)[\s\S]*\.location-controls[\s\S]*top:\s*52px/);
 });
 
+test('demo cleanup hides the bottom AQI risk panel and stale clear-journey helper copy', () => {
+  const appSource = read('App.jsx');
+  const mapSource = read('components/Map.jsx');
+  const mapCss = read('components/Map.css');
+
+  assert.doesNotMatch(mapSource, /import\s+Legend\s+from\s+['"]\.\/Legend['"]/);
+  assert.doesNotMatch(mapSource, /<Legend\s*\/>/);
+  assert.doesNotMatch(mapSource, /AQI Risk Layer/i);
+  assert.doesNotMatch(mapCss, /\.legend-card|\.legend-title|\.legend-item/);
+
+  assert.match(appSource, /Xóa hành trình hiện tại/);
+  assert.match(appSource, /gpsStatus === 'error'/);
+  assert.doesNotMatch(appSource, /Đi từ:/);
+  assert.doesNotMatch(appSource, /đi từ ga metro|ga metro/i);
+});
+
+test('Agent collapse toggle is view-only and keeps Hermes request state mounted', () => {
+  const appSource = read('App.jsx');
+  const agentSource = read('components/AgentChat.jsx');
+  const toggleMarkup = agentSource.match(/<button[\s\S]*?className="agent-collapse-toggle"[\s\S]*?<\/button>/)?.[0] || '';
+
+  assert.match(appSource, /<AgentChat appContext=\{appContext\} toolCallbacks=\{toolCallbacks\} \/>/);
+  assert.match(agentSource, /const \{ messages, sendMessage, isLoading, tokenEstimate, updateInitialGreeting \} = useHermes\(appContext, toolCallbacks, personaMode\)/);
+  assert.match(toggleMarkup, /onClick=\{\(\) => setIsCollapsed\(\(current\) => !current\)\}/);
+  assert.doesNotMatch(toggleMarkup, /setInput|sendMessage|updateInitialGreeting|useHermes|API_CONFIG|cliProxy|fetch/);
+  assert.doesNotMatch(agentSource, /key=\{chatState\}|key=\{isCollapsed\}|useHermes\([^)]*isCollapsed/);
+  assert.doesNotMatch(agentSource, /isCollapsed\s*\?\s*null|null\s*:\s*<form/);
+});
+
 test('mobile shell exposes GPS and manual origin-destination controls without auto-starting watchPosition', () => {
   const appSource = read('App.jsx');
   const mapSource = read('components/Map.jsx');
