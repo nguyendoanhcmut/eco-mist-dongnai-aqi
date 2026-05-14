@@ -25,13 +25,14 @@ function osrmRoute({
     [DESTINATION.lng, DESTINATION.lat]
   ],
   duration = 900,
-  distance = 4200
+  distance = 4200,
+  steps = [{ name: 'sample road', distance, duration }]
 } = {}) {
   return {
     geometry: { type: 'LineString', coordinates },
     duration,
     distance,
-    legs: [{ steps: [{ name: 'sample road', distance, duration }] }]
+    legs: [{ steps }]
   };
 }
 
@@ -514,6 +515,130 @@ test('default demo candidate route uses Ga Metro Thảo Điền to HCMUT and ret
     const osrmUrl = calls.find((call) => call.url.includes('/route/v1/driving/'))?.url;
     assert.match(osrmUrl, /106\.7406,10\.8012;106\.6578,10\.7724/);
     assert.doesNotMatch(osrmUrl, /106\.7009,10\.7769|B%E1%BA%BFn|Ben/);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('Metro to HCMUT demo route records direct Võ Thị Sáu miss then applies riverside corridor override', async () => {
+  const directVoThiSauRoute = [
+    [DEFAULT_DEMO_ORIGIN.lng, DEFAULT_DEMO_ORIGIN.lat],
+    [106.728, 10.795],
+    [106.702, 10.786],
+    [106.679, 10.779],
+    [DEFAULT_DEMO_DESTINATION.lng, DEFAULT_DEMO_DESTINATION.lat],
+  ];
+  const corridorRoute = [
+    [DEFAULT_DEMO_ORIGIN.lng, DEFAULT_DEMO_ORIGIN.lat],
+    [106.714, 10.790],
+    [106.6912719, 10.795342],
+    [106.6843598, 10.7920995],
+    [106.6711195, 10.7880444],
+    [106.665, 10.786],
+    [DEFAULT_DEMO_DESTINATION.lng, DEFAULT_DEMO_DESTINATION.lat],
+  ];
+  const calls = [];
+  const restoreFetch = installFetch(async (url, options) => {
+    const href = String(url);
+    calls.push({ url: href, options });
+    if (href.includes('/route/v1/driving/')) {
+      const waypointCount = href.split('/driving/')[1].split('?')[0].split(';').length;
+      if (waypointCount > 2) {
+        return osrmResponse([
+          osrmRoute({
+            coordinates: corridorRoute,
+            duration: 1293,
+            distance: 14542,
+            steps: [
+              { name: 'Hoàng Sa', distance: 4300, duration: 360 },
+              { name: 'Trường Sa', distance: 2900, duration: 260 },
+              { name: 'Cách Mạng Tháng Tám', distance: 1200, duration: 110 },
+            ],
+          }),
+        ]);
+      }
+      return osrmResponse([
+        osrmRoute({
+          coordinates: directVoThiSauRoute,
+          duration: 866,
+          distance: 12513,
+          steps: [
+            { name: 'Điện Biên Phủ', distance: 5300, duration: 360 },
+            { name: 'Võ Thị Sáu', distance: 3600, duration: 260 },
+            { name: 'Cách Mạng Tháng Tám', distance: 900, duration: 80 },
+          ],
+        }),
+      ]);
+    }
+    const body = String(options?.body || '');
+    if (href.includes('air-quality-api.open-meteo.com')) return weatherResponse({ aqi: 52, pm25: 11, pm10: 20, uv: 4, temp: 30 }).air;
+    if (href.includes('api.open-meteo.com')) return weatherResponse({ aqi: 52, pm25: 11, pm10: 20, uv: 4, temp: 30 }).weather;
+    if (body.includes('106.6912719') || body.includes('106.6843598') || body.includes('106.6711195')) {
+      return jsonResponse({ elements: [{ type: 'count', tags: { total: '24', ways: '8', nodes: '16' } }] });
+    }
+    return jsonResponse({ elements: [{ type: 'count', tags: { total: '4' } }] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(
+      DEFAULT_DEMO_DESTINATION.lat,
+      DEFAULT_DEMO_DESTINATION.lng,
+      DEFAULT_DEMO_ORIGIN.lat,
+      DEFAULT_DEMO_ORIGIN.lng,
+      'coolest',
+      { candidateMode: 'cool' },
+    );
+
+    assertSingleEstimatedCoolRoute(routes);
+    const selected = routes[0];
+    const stepNames = selected.steps.map((step) => step.name).filter(Boolean);
+    assert.deepEqual(selected.geometry.coordinates, corridorRoute);
+    assert.equal(stepNames.some((name) => /Hoàng Sa/.test(name)), true);
+    assert.equal(stepNames.some((name) => /Trường Sa/.test(name)), true);
+    assert.equal(stepNames.some((name) => /Võ Thị Sáu/.test(name)), false);
+    assert.equal(selected.source, 'osrm');
+    assert.equal(selected.demoCorridorOverride, true);
+    assert.equal(selected.demoCorridorEvidence?.preOverrideUsesRiversideCorridor, false);
+    assert.equal(selected.demoCorridorEvidence?.preOverrideUsesVoThiSau, true);
+    assert.equal(routes.length, 1);
+
+    const osrmCalls = calls.filter((call) => call.url.includes('/route/v1/driving/'));
+    assert.equal(osrmCalls.length, 2);
+    assert.match(osrmCalls[0].url, /106\.7406,10\.8012;106\.6578,10\.7724/);
+    assert.match(osrmCalls[1].url, /106\.7406,10\.8012;106\.6912719,10\.795342;106\.6843598,10\.7920995;106\.6711195,10\.7880444;106\.6578,10\.7724/);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test('non-demo candidate routes do not add Metro-HCMUT corridor waypoints', async () => {
+  const calls = [];
+  const restoreFetch = installFetch(async (url, options) => {
+    const href = String(url);
+    calls.push({ url: href, options });
+    if (href.includes('/route/v1/driving/')) {
+      return osrmResponse([osrmRoute({ duration: 740, distance: 2900 })]);
+    }
+    if (href.includes('air-quality-api.open-meteo.com')) return weatherResponse().air;
+    if (href.includes('api.open-meteo.com')) return weatherResponse().weather;
+    return jsonResponse({ elements: [{ type: 'count', tags: { total: '2' } }] });
+  });
+
+  try {
+    const routes = await getAlternativeRoutes(
+      DESTINATION.lat,
+      DESTINATION.lng,
+      ORIGIN.lat,
+      ORIGIN.lng,
+      'coolest',
+      { candidateMode: 'cool' },
+    );
+
+    assertSingleEstimatedCoolRoute(routes);
+    const osrmCalls = calls.filter((call) => call.url.includes('/route/v1/driving/'));
+    assert.equal(osrmCalls.length, 1);
+    assert.match(osrmCalls[0].url, /106\.7009,10\.7769;106\.7218,10\.7893/);
+    assert.doesNotMatch(osrmCalls[0].url, /106\.6912719,10\.795342|106\.6843598,10\.7920995|106\.6711195,10\.7880444/);
   } finally {
     restoreFetch();
   }

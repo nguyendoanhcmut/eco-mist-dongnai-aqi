@@ -1,4 +1,4 @@
-import { API_CONFIG, USER_LOCATION } from '../config.js';
+import { API_CONFIG, DEFAULT_DEMO_DESTINATION, DEFAULT_DEMO_ORIGIN, USER_LOCATION } from '../config.js';
 import { getEnvironmentAlongRoute } from './weatherService.js';
 import { getGreenScore } from './greenScoreService.js';
 import { normalizeRoutePreference } from './routeContract.js';
@@ -23,6 +23,12 @@ const FASTEST_ROUTE_LABEL = 'Tuyến nhanh nhất';
 const COOL_ROUTE_LABEL = 'Tuyến mát ước tính';
 const ROUTE_PRIMARY_COLOR = '#34d399';
 const ROUTE_CANDIDATE_COLORS = [ROUTE_PRIMARY_COLOR, '#6ee7b7'];
+const DEMO_ENDPOINT_TOLERANCE_M = 120;
+const METRO_HCMUT_CORRIDOR_WAYPOINTS = [
+  { name: 'Hoàng Sa near Cầu Bông', lat: 10.795342, lng: 106.6912719 },
+  { name: 'Hoàng Sa riverside corridor', lat: 10.7920995, lng: 106.6843598 },
+  { name: 'Trường Sa canal corridor', lat: 10.7880444, lng: 106.6711195 },
+];
 
 const DEFAULT_ENVIRONMENT = {
   avgTemp: 32,
@@ -89,6 +95,37 @@ function normalizeLineString(geometry) {
     type: 'LineString',
     coordinates: geometry.coordinates.map(normalizeCoordinatePair)
   };
+}
+
+function normalizeRoadName(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
+}
+
+function routeStepNames(route) {
+  return (route?.steps || [])
+    .map((step) => step?.name)
+    .filter(Boolean);
+}
+
+function uniqueRouteStepNames(route) {
+  return [...new Set(routeStepNames(route))];
+}
+
+function routeUsesNamedRoad(route, roadPattern) {
+  return routeStepNames(route).some((name) => roadPattern.test(normalizeRoadName(name)));
+}
+
+function routeUsesRiversideCorridor(route) {
+  return routeUsesNamedRoad(route, /\b(hoang sa|truong sa)\b/);
+}
+
+function routeUsesVoThiSau(route) {
+  return routeUsesNamedRoad(route, /\bvo thi sau\b/);
 }
 
 function withTimeout(promise, timeoutMs, label) {
@@ -209,6 +246,14 @@ function haversineMeters(from, to) {
   const lat2 = toRadians(to.lat);
   const a = Math.sin(deltaLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLng / 2) ** 2;
   return earthRadiusM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function isNearPoint(point, target, toleranceMeters = DEMO_ENDPOINT_TOLERANCE_M) {
+  return haversineMeters(point, target) <= toleranceMeters;
+}
+
+function isMetroHcmutDemoPair(from, to) {
+  return isNearPoint(from, DEFAULT_DEMO_ORIGIN) && isNearPoint(to, DEFAULT_DEMO_DESTINATION);
 }
 
 function interpolatePoint(from, to, ratio, offset = 0) {
@@ -426,8 +471,13 @@ async function fallbackRoutes(toLat, toLng, preference = 'fastest', fromLat = US
   return optimal ? [withRoutePreferenceMetadata(optimal, preference)] : [];
 }
 
-async function fetchOsrmRoute(fromLat, fromLng, toLat, toLng, extra = '', { deadline } = {}) {
-  const url = `${API_CONFIG.osrm}/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson&steps=true${extra}`;
+function osrmCoordinateString(point) {
+  return `${point.lng},${point.lat}`;
+}
+
+async function fetchOsrmRouteForPoints(points, extra = '', { deadline } = {}) {
+  const coordinates = points.map(osrmCoordinateString).join(';');
+  const url = `${API_CONFIG.osrm}/driving/${coordinates}?overview=full&geometries=geojson&steps=true${extra}`;
   let lastError;
 
   for (let attempt = 1; attempt <= OSRM_ATTEMPTS; attempt += 1) {
@@ -447,6 +497,13 @@ async function fetchOsrmRoute(fromLat, fromLng, toLat, toLng, extra = '', { dead
   }
 
   throw lastError || new Error('OSRM không còn thời gian xử lý');
+}
+
+async function fetchOsrmRoute(fromLat, fromLng, toLat, toLng, extra = '', { deadline } = {}) {
+  return fetchOsrmRouteForPoints([
+    { lat: fromLat, lng: fromLng },
+    { lat: toLat, lng: toLng },
+  ], extra, { deadline });
 }
 
 function pickOptimalRoute(routes, preference = 'fastest') {
@@ -479,10 +536,73 @@ function createOsrmRoute(route, index) {
     distance,
     durationText: formatDuration(duration),
     distanceText: formatDistance(distance),
-    steps: route.legs?.[0]?.steps || [],
+    steps: Array.isArray(route.legs) ? route.legs.flatMap((leg) => leg.steps || []) : [],
     aqiAverage: DEFAULT_ENVIRONMENT.avgAQI,
     source: 'osrm'
   };
+}
+
+function createMetroHcmutCorridorEvidence(route) {
+  return {
+    inspectedDirectRoute: true,
+    preOverrideUsesRiversideCorridor: routeUsesRiversideCorridor(route),
+    preOverrideUsesVoThiSau: routeUsesVoThiSau(route),
+    preOverrideStepNames: uniqueRouteStepNames(route),
+  };
+}
+
+async function buildMetroHcmutCorridorCandidate(from, to, baseline, evidence, { deadline } = {}) {
+  const [route] = await fetchOsrmRouteForPoints([
+    from,
+    ...METRO_HCMUT_CORRIDOR_WAYPOINTS,
+    to,
+  ], '', { deadline });
+  const normalized = createOsrmRoute(route, 0);
+  if (!hasRoadFollowingOsrmGeometry(normalized)) {
+    throw new Error('OSRM corridor route is not road-following');
+  }
+
+  const enriched = await enrichComfort(normalized, { deadline });
+  const candidate = withRouteCandidateMetadata(enriched, 'coolest', baseline || createDetourBaseline([enriched]));
+  if (!routeUsesRiversideCorridor(candidate) || routeUsesVoThiSau(candidate)) {
+    throw new Error('OSRM corridor route missed Hoàng Sa/Trường Sa or still uses Võ Thị Sáu');
+  }
+
+  return {
+    ...candidate,
+    demoCorridorOverride: true,
+    demoCorridorWaypoints: METRO_HCMUT_CORRIDOR_WAYPOINTS.map((waypoint) => ({
+      name: waypoint.name,
+      lat: waypoint.lat,
+      lng: waypoint.lng,
+    })),
+    demoCorridorEvidence: evidence,
+  };
+}
+
+async function applyMetroHcmutCorridorOverrideIfNeeded(enrichedRoutes, selectedRoutes, from, to, { deadline } = {}) {
+  if (!isMetroHcmutDemoPair(from, to)) return selectedRoutes;
+
+  const roadRoutes = enrichedRoutes.filter(hasRoadFollowingOsrmGeometry);
+  const baseline = roadRoutes.length ? createDetourBaseline(roadRoutes) : null;
+  const currentRoute = selectedRoutes[0] || [...roadRoutes].sort(compareFastestRoutes)[0];
+  const evidence = createMetroHcmutCorridorEvidence(currentRoute);
+
+  if (currentRoute && evidence.preOverrideUsesRiversideCorridor && !evidence.preOverrideUsesVoThiSau) {
+    const selected = selectedRoutes[0] || withRouteCandidateMetadata(currentRoute, 'coolest', baseline || createDetourBaseline([currentRoute]));
+    return [{ ...selected, demoCorridorEvidence: evidence }];
+  }
+
+  try {
+    return [await buildMetroHcmutCorridorCandidate(from, to, baseline, evidence, { deadline })];
+  } catch (error) {
+    console.warn('Không tạo được tuyến demo ven kênh Hoàng Sa/Trường Sa:', describeError(error));
+    return selectedRoutes.map((route) => ({
+      ...route,
+      demoCorridorEvidence: evidence,
+      demoCorridorOverrideFailed: true,
+    }));
+  }
 }
 
 export async function getRoute(fromLat, fromLng, toLat, toLng) {
@@ -517,7 +637,8 @@ export async function getAlternativeRoutes(toLat = HCM_CENTER.lat, toLng = HCM_C
     if (!normalized.length) throw new Error('OSRM trả về hình học tuyến không dùng được');
     const enriched = await Promise.all(normalized.map((route) => enrichComfort(route, { deadline })));
     if (candidateMode === 'cool') {
-      return pickRouteCandidateRoutes(enriched);
+      const selectedRoutes = pickRouteCandidateRoutes(enriched);
+      return applyMetroHcmutCorridorOverrideIfNeeded(enriched, selectedRoutes, from, to, { deadline });
     }
     const optimal = pickOptimalRoute(enriched, preference);
     return optimal ? [withRoutePreferenceMetadata(optimal, preference)] : fallbackRoutes(to.lat, to.lng, preference, from.lat, from.lng, { deadline });
