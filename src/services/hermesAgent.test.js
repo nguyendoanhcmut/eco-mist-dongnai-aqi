@@ -25,7 +25,7 @@ const HCMUT_DESTINATION = {
   lat: 10.7724,
   lng: 106.6578,
   tags: ['đại học', 'hcmut', 'lý thường kiệt'],
-  description_vi: 'Điểm đến demo chính ở Quận 10.',
+  description_vi: 'Cơ sở Lý Thường Kiệt của ĐH Bách Khoa TP.HCM ở Quận 10.',
 };
 
 const GPS_ORIGIN = {

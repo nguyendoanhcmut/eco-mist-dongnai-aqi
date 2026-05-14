@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { HCM_PLACES } from '../data/hcmPlaces.js';
 import { createPlacePopupSelection, createSearchPlace, routePlaceFromPopup } from './placePopupFlow.js';
+
+const BANNED_CURATED_POPUP_COPY = [
+  /Điểm đến demo chính/i,
+  /kiểm tra tuyến từ metro/i,
+  /\bGPS\b/i,
+  /điểm xuất phát thủ công/i,
+  /\bdemo\b/i,
+];
 
 test('place marker selection builds popup state without route mutation payload', () => {
   const place = {
@@ -63,7 +72,7 @@ test('curated alias search selection preserves exact HCMUT endpoint before popup
       lng: 106.6578,
       source: 'curated',
       tags: ['đại học', 'hcmut', 'lý thường kiệt'],
-      description_vi: 'Điểm đến demo chính ở Quận 10.',
+      description_vi: 'Cơ sở Lý Thường Kiệt của ĐH Bách Khoa TP.HCM ở Quận 10.',
     },
   });
 
@@ -77,6 +86,51 @@ test('curated alias search selection preserves exact HCMUT endpoint before popup
   assert.doesNotMatch(searchPlace.name, /Cục Gạch|Khoa học Tự nhiên/i);
 });
 
+test('curated Metro and HCMUT popup selections expose public copy and route action data', async () => {
+  const popupPlaces = HCM_PLACES.filter((place) => [
+    'ga-metro-thao-dien',
+    'dh-bach-khoa-ly-thuong-kiet',
+  ].includes(place.id));
+
+  assert.equal(popupPlaces.length, 2);
+
+  for (const place of popupPlaces) {
+    const selection = createPlacePopupSelection(place);
+    assert.equal(selection.selectedPlace, place);
+    assert.equal(Object.hasOwn(selection, 'routes'), false);
+    assert.ok(place.name);
+    assert.ok(place.description_vi);
+
+    const popupText = [
+      place.name,
+      place.district,
+      place.type,
+      place.description_vi,
+      ...(Array.isArray(place.tags) ? place.tags : []),
+    ].filter(Boolean).join(' ');
+
+    for (const bannedCopy of BANNED_CURATED_POPUP_COPY) {
+      assert.doesNotMatch(
+        popupText,
+        bannedCopy,
+        `${place.name} popup content contains internal copy matching ${bannedCopy}`,
+      );
+    }
+
+    let routedPlace;
+    const routes = await routePlaceFromPopup(
+      place,
+      async (target) => {
+        routedPlace = target;
+        return [{ id: `route-to-${target.id}` }];
+      },
+      () => {},
+    );
+
+    assert.equal(routedPlace, place);
+    assert.deepEqual(routes, [{ id: `route-to-${place.id}` }]);
+  }
+});
 
 test('invalid destination coordinates are ignored before popup or route handling', () => {
   assert.equal(createPlacePopupSelection({ id: 'bad', lat: 'nope', lng: 106.7 }), null);

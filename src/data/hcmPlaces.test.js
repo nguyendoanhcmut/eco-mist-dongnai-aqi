@@ -17,6 +17,13 @@ const REGION_BUCKETS = {
   westNorthwest: ['Bình Tân', 'Tân Phú', 'Quận 11'],
   outer: ['Hóc Môn', 'Củ Chi'],
 };
+const BANNED_DEMO_POPUP_COPY = [
+  /Điểm đến demo chính/i,
+  /kiểm tra tuyến từ metro/i,
+  /\bGPS\b/i,
+  /điểm xuất phát thủ công/i,
+  /\bdemo\b/i,
+];
 
 function unique(values) {
   return [...new Set(values)];
@@ -99,6 +106,26 @@ test('required Metro demo points are curated and Bến Thành is not the default
   assert.equal(metro?.important, true);
   assert.equal(hcmut?.important, true);
   assert.notEqual(metro?.name, 'Bến Thành');
+});
+
+test('curated Metro and HCMUT descriptions avoid internal demo popup copy', () => {
+  const popupPlaces = HCM_PLACES.filter((place) => [
+    'ga-metro-thao-dien',
+    'dh-bach-khoa-ly-thuong-kiet',
+  ].includes(place.id));
+
+  assert.equal(popupPlaces.length, 2);
+
+  for (const place of popupPlaces) {
+    const popupDescription = place.description_vi || '';
+    for (const bannedCopy of BANNED_DEMO_POPUP_COPY) {
+      assert.doesNotMatch(
+        popupDescription,
+        bannedCopy,
+        `${place.name} popup description contains internal copy matching ${bannedCopy}`,
+      );
+    }
+  }
 });
 
 test('OSM category mapping is specific for metro, university, parks, restaurants, and unknown text', async () => {

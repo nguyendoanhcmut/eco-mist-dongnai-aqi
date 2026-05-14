@@ -43,10 +43,10 @@ export const HCM_PLACES = [
   p('thu-thiem-riverside-park', 'Công viên bờ sông Thủ Thiêm', 'park', 'Thủ Đức', 10.7820, 106.7180, ['ven sông', 'thoáng', 'hoàng hôn'], 'Không gian ven sông thoáng gió ở phía đông, đẹp nhất lúc chiều tối.'),
   p('phu-my-hung-crescent-park', 'Công viên Hồ Bán Nguyệt', 'park', 'Quận 7', 10.7282, 106.7189, ['ven hồ', 'đi dạo', 'thoáng'], 'Lối đi ven hồ rộng và ít ngột hơn trung tâm, hợp dạo tối ở khu nam.'),
 
-  p('ga-metro-thao-dien', 'Ga Metro Thảo Điền', 'transit', 'Thủ Đức', 10.8012, 106.7406, ['metro', 'tuyến 1', 'thảo điền'], 'Ga metro phía đông thành phố, dùng làm điểm xuất phát demo mobile thay cho các giả định cố định cũ.', { important: true }),
+  p('ga-metro-thao-dien', 'Ga Metro Thảo Điền', 'transit', 'Thủ Đức', 10.8012, 106.7406, ['metro', 'tuyến 1', 'thảo điền'], 'Ga thuộc tuyến Metro số 1 ở khu Thảo Điền, thuận tiện kết nối phía đông thành phố.', { important: true }),
   p('ga-metro-ba-son', 'Ga Metro Ba Son', 'transit', 'Quận 1', 10.7814, 106.7086, ['metro', 'tuyến 1', 'ven sông'], 'Ga metro gần Ba Son, hữu ích làm fallback transit khi tìm tuyến từ trung tâm sang phía đông.'),
 
-  p('dh-bach-khoa-ly-thuong-kiet', 'ĐH Bách Khoa TP.HCM cơ sở Lý Thường Kiệt', 'university', 'Quận 10', 10.7724, 106.6578, ['đại học', 'hcmut', 'lý thường kiệt'], 'Điểm đến demo chính ở Quận 10, dùng để kiểm tra tuyến từ metro, GPS hoặc điểm xuất phát thủ công.', { important: true }),
+  p('dh-bach-khoa-ly-thuong-kiet', 'ĐH Bách Khoa TP.HCM cơ sở Lý Thường Kiệt', 'university', 'Quận 10', 10.7724, 106.6578, ['đại học', 'hcmut', 'lý thường kiệt'], 'Cơ sở Lý Thường Kiệt của ĐH Bách Khoa TP.HCM ở Quận 10, gần nhiều tuyến đường trung tâm.', { important: true }),
   p('dh-khoa-hoc-tu-nhien-nguyen-van-cu', 'ĐH Khoa học Tự nhiên cơ sở Nguyễn Văn Cừ', 'university', 'Quận 5', 10.7627, 106.6824, ['đại học', 'nguyễn văn cừ', 'quận 5'], 'Cơ sở đại học ở phía tây trung tâm, giữ fallback giáo dục để tìm kiếm không bị lệch sang nhà hàng.'),
 
   p('pasteur-greenway', 'Đường Pasteur', 'greenway', 'Quận 3', 10.7840, 106.6940, ['cây xanh', 'đi bộ', 'trung tâm'], 'Hàng cây cổ thụ hai bên đường giúp tuyến đi bộ đỡ gắt hơn giữa trưa.'),
