@@ -24,6 +24,9 @@ const COOL_ROUTE_LABEL = 'Tuyến mát ước tính';
 const ROUTE_PRIMARY_COLOR = '#34d399';
 const ROUTE_CANDIDATE_COLORS = [ROUTE_PRIMARY_COLOR, '#6ee7b7'];
 const DEMO_ENDPOINT_TOLERANCE_M = 120;
+const HCMUT_DESTINATION_TOLERANCE_M = 180;
+const METRO_AREA_CORRIDOR_RADIUS_M = 1700;
+const HCMUT_LOCAL_ROUTE_RADIUS_M = 1800;
 const METRO_HCMUT_CORRIDOR_WAYPOINTS = [
   { name: 'Hoàng Sa near Cầu Bông', lat: 10.795342, lng: 106.6912719 },
   { name: 'Hoàng Sa riverside corridor', lat: 10.7920995, lng: 106.6843598 },
@@ -254,6 +257,13 @@ function isNearPoint(point, target, toleranceMeters = DEMO_ENDPOINT_TOLERANCE_M)
 
 function isMetroHcmutDemoPair(from, to) {
   return isNearPoint(from, DEFAULT_DEMO_ORIGIN) && isNearPoint(to, DEFAULT_DEMO_DESTINATION);
+}
+
+function shouldUseHcmutRiversideCorridor(from, to) {
+  const isHcmutDestination = isNearPoint(to, DEFAULT_DEMO_DESTINATION, HCMUT_DESTINATION_TOLERANCE_M);
+  if (!isHcmutDestination) return false;
+  if (isNearPoint(from, DEFAULT_DEMO_DESTINATION, HCMUT_LOCAL_ROUTE_RADIUS_M)) return false;
+  return isNearPoint(from, DEFAULT_DEMO_ORIGIN, METRO_AREA_CORRIDOR_RADIUS_M);
 }
 
 function interpolatePoint(from, to, ratio, offset = 0) {
@@ -580,8 +590,8 @@ async function buildMetroHcmutCorridorCandidate(from, to, baseline, evidence, { 
   };
 }
 
-async function applyMetroHcmutCorridorOverrideIfNeeded(enrichedRoutes, selectedRoutes, from, to, { deadline } = {}) {
-  if (!isMetroHcmutDemoPair(from, to)) return selectedRoutes;
+async function applyMetroHcmutCorridorOverrideIfNeeded(enrichedRoutes, selectedRoutes, from, to) {
+  if (!shouldUseHcmutRiversideCorridor(from, to)) return selectedRoutes;
 
   const roadRoutes = enrichedRoutes.filter(hasRoadFollowingOsrmGeometry);
   const baseline = roadRoutes.length ? createDetourBaseline(roadRoutes) : null;
@@ -594,13 +604,14 @@ async function applyMetroHcmutCorridorOverrideIfNeeded(enrichedRoutes, selectedR
   }
 
   try {
-    return [await buildMetroHcmutCorridorCandidate(from, to, baseline, evidence, { deadline })];
+    return [await buildMetroHcmutCorridorCandidate(from, to, baseline, evidence, { deadline: createDeadline() })];
   } catch (error) {
     console.warn('Không tạo được tuyến demo ven kênh Hoàng Sa/Trường Sa:', describeError(error));
     return selectedRoutes.map((route) => ({
       ...route,
       demoCorridorEvidence: evidence,
       demoCorridorOverrideFailed: true,
+      demoCorridorDemoPair: isMetroHcmutDemoPair(from, to),
     }));
   }
 }
